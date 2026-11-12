@@ -64,11 +64,13 @@ export class TicketsController {
     @Query('teamScope') teamScope: string = 'false',
     @Query('designation') designation: string = '',
     @Headers('Companyid') companyIdString?: string,
-    @Query('companyId') queryCompanyId?: string
+    @Query('companyId') queryCompanyId?: string,
+    @Query('excludeCompanyId') excludeCompanyIdStr?: string
   ): Promise<any> {
     try {
       const rawCompanyId = companyIdString || queryCompanyId;
       const companyId = rawCompanyId && !isNaN(Number(rawCompanyId)) ? Number(rawCompanyId) : null;
+      const excludeCompanyId = excludeCompanyIdStr && !isNaN(Number(excludeCompanyIdStr)) ? Number(excludeCompanyIdStr) : null;
       
       let teamUserIds: number[] | undefined = undefined;
       if (teamScope === 'true' && userId && designation) {
@@ -88,6 +90,7 @@ export class TicketsController {
         endDate,
         companyId,
         teamUserIds,
+        excludeCompanyId,
       );
       return ResponseFormatter.success(200, 'Tickets Retrieved Successfully', paginatedTickets);
     } catch (error) {

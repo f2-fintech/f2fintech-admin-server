@@ -181,6 +181,7 @@ export class TicketsService {
     endDate?: string,
     companyId?: number,
     teamUserIds?: number[],
+    excludeCompanyId?: number,
   ): Promise<PaginationResult> {
     page = Number(page) || 1;
     limit = Number(limit) || 10;
@@ -206,7 +207,14 @@ export class TicketsService {
       .take(limit)
       .orderBy('ticket.created_at', 'DESC');
 
-    if (companyId && Number(companyId) !== 101) {
+    if (excludeCompanyId) {
+      query.andWhere(
+        new Brackets((qb) => {
+          qb.where('ticket.companyId IS NULL')
+            .orWhere('ticket.companyId <> :excludeCompanyId', { excludeCompanyId });
+        }),
+      );
+    } else if (companyId && Number(companyId) !== 101) {
       query.andWhere('ticket.companyId = :companyId', { companyId });
     }
 
