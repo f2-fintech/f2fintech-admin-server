@@ -55,6 +55,10 @@ import { Team } from './teams/entities/team.entity';
         password: configService.get<string>('DB_PASSWORD'),
         database: configService.get<string>('DB_NAME'),
         timezone: '+05:30', // Ensure TypeORM handles dates in IST instead of UTC
+        maxQueryExecutionTime: 1000,
+        extra: {
+          connectionLimit: Number(configService.get<string>('DB_POOL_SIZE')) || 20,
+        },
         secret: configService.get<string>('JWT_SECRET'),
         signOptions: { expiresIn: configService.get<string>('JWT_EXPIRY') },
         entities: [
