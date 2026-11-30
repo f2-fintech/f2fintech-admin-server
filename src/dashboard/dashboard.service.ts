@@ -1,6 +1,6 @@
 import { Injectable, Inject, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Between, EntityManager, Repository } from 'typeorm';
+import { EntityManager, Repository } from 'typeorm';
 
 import { Status, Ticket } from 'src/tickets/entities/ticket.entity';
 import { User } from 'src/users/entities/user.entity';
@@ -171,43 +171,54 @@ export class DashboardService {
         qb.leftJoinAndSelect('ticket.application', 'application');
       }
 
-      const tickets = await qb.getMany();
-
       if (status === 'disbursed') {
-        let totalGross = 0;
-        let totalNet = 0;
+        const raw = await qb
+          .select('COUNT(DISTINCT ticket.id)', 'count')
+          .addSelect(
+            'COALESCE(SUM(COALESCE(ticket.gross_disbursed_amount, ticket.disbursed_amount, 0)), 0)',
+            'totalGross',
+          )
+          .addSelect(
+            'COALESCE(SUM(COALESCE(ticket.net_disbursed_amount, ticket.disbursed_amount, 0)), 0)',
+            'totalNet',
+          )
+          .getRawOne();
 
-        tickets.forEach((ticket) => {
-          const gross = parseFloat(String(ticket?.gross_disbursed_amount || ticket?.disbursed_amount || '0'));
-          const net = parseFloat(String(ticket?.net_disbursed_amount || ticket?.disbursed_amount || '0'));
-          totalGross += gross;
-          totalNet += net;
-        });
+        const totalGross = parseFloat(String(raw?.totalGross || '0'));
+        const totalNet = parseFloat(String(raw?.totalNet || '0'));
 
         return {
-          count: tickets.length,
+          count: Number(raw?.count || 0),
           amount: totalGross,
           grossAmount: totalGross,
           netAmount: totalNet,
         };
       } else if (status === 'abnd') {
-        let totalAbnd = 0;
+        const raw = await qb
+          .select('COUNT(DISTINCT ticket.id)', 'count')
+          .addSelect(
+            'COALESCE(SUM(COALESCE(ticket.abnd_amount, ticket.approved_amount, 0)), 0)',
+            'totalAbnd',
+          )
+          .getRawOne();
 
-        tickets.forEach((ticket) => {
-          const abndAmt = parseFloat(String(ticket?.abnd_amount || ticket?.approved_amount || '0'));
-          totalAbnd += abndAmt;
-        });
-
-        return { count: tickets.length, amount: totalAbnd };
+        return {
+          count: Number(raw?.count || 0),
+          amount: parseFloat(String(raw?.totalAbnd || '0')),
+        };
       } else if (status === 'approved') {
-        let totalApproved = 0;
+        const raw = await qb
+          .select('COUNT(DISTINCT ticket.id)', 'count')
+          .addSelect(
+            'COALESCE(SUM(COALESCE(ticket.approved_amount, 0)), 0)',
+            'totalApproved',
+          )
+          .getRawOne();
 
-        tickets.forEach((ticket) => {
-          const approvedAmt = parseFloat(String(ticket?.approved_amount || '0'));
-          totalApproved += approvedAmt;
-        });
-
-        return { count: tickets.length, amount: totalApproved };
+        return {
+          count: Number(raw?.count || 0),
+          amount: parseFloat(String(raw?.totalApproved || '0')),
+        };
       }
     }
 
@@ -324,58 +335,73 @@ export class DashboardService {
     return { startOfMonth, endOfMonth };
   }
 
+  private async getMonthlyTicketCounts(
+    year: number,
+    companyId: number | null,
+    dateColumn: 'created_at' | 'disbursed_at',
+    status?: Status,
+  ): Promise<{ month: string; count: number }[]> {
+    const col = `ticket.${dateColumn}`;
+    const ranges = Array.from({ length: 12 }, (_, month) =>
+      this.getMonthDateRange(year, month),
+    );
+    const params: Record<string, unknown> = {
+      startOfYear: ranges[0].startOfMonth,
+      endOfYear: ranges[11].endOfMonth,
+    };
+
+    const qb = this.ticketRepository
+      .createQueryBuilder('ticket')
+      .where(`${col} BETWEEN :startOfYear AND :endOfYear`);
+
+    if (status) {
+      qb.andWhere('ticket.status = :status');
+      params.status = status;
+    }
+
+    // Add company filter if companyId is provided (except company 101)
+    if (companyId && Number(companyId) !== 101) {
+      qb.andWhere('ticket.companyId = :companyId');
+      params.companyId = companyId;
+    }
+
+    ranges.forEach(({ startOfMonth, endOfMonth }, month) => {
+      const sKey = `s${month}`;
+      const eKey = `e${month}`;
+      params[sKey] = startOfMonth;
+      params[eKey] = endOfMonth;
+      const expr = `COALESCE(SUM(CASE WHEN ${col} BETWEEN :${sKey} AND :${eKey} THEN 1 ELSE 0 END), 0)`;
+      if (month === 0) {
+        qb.select(expr, `m${month}`);
+      } else {
+        qb.addSelect(expr, `m${month}`);
+      }
+    });
+
+    const raw = await qb.setParameters(params).getRawOne();
+
+    return ranges.map(({ startOfMonth }, month) => ({
+      month: startOfMonth.toLocaleString('default', { month: 'long' }),
+      count: Number(raw?.[`m${month}`] || 0),
+    }));
+  }
+
   async getTotalTicketsByMonth(
     year: number,
     companyId: number = null
   ): Promise<{ month: string; count: number }[]> {
-    const results = [];
-
-    for (let month = 0; month < 12; month++) {
-      const { startOfMonth, endOfMonth } = this.getMonthDateRange(year, month);
-
-      const where: any = {
-        created_at: Between(startOfMonth, endOfMonth),
-      };
-
-      // Add company filter if companyId is provided (except company 101)
-      if (companyId && Number(companyId) !== 101) {
-        where.companyId = companyId;
-      }
-
-      const count = await this.ticketRepository.count({ where });
-      results.push({
-        month: startOfMonth.toLocaleString('default', { month: 'long' }),
-        count,
-      });
-    }
-    return results;
+    return this.getMonthlyTicketCounts(year, companyId, 'created_at');
   }
 
   async getDoneTicketsByMonth(
     year: number,
     companyId: number = null
   ): Promise<{ month: string; count: number }[]> {
-    const results = [];
-
-    for (let month = 0; month < 12; month++) {
-      const { startOfMonth, endOfMonth } = this.getMonthDateRange(year, month);
-
-      const where: any = {
-        status: Status.DISBURSED,
-        disbursed_at: Between(startOfMonth, endOfMonth),
-      };
-
-      // Add company filter if companyId is provided (except company 101)
-      if (companyId && Number(companyId) !== 101) {
-        where.companyId = companyId;
-      }
-
-      const count = await this.ticketRepository.count({ where });
-      results.push({
-        month: startOfMonth.toLocaleString('default', { month: 'long' }),
-        count,
-      });
-    }
-    return results;
+    return this.getMonthlyTicketCounts(
+      year,
+      companyId,
+      'disbursed_at',
+      Status.DISBURSED,
+    );
   }
 }
