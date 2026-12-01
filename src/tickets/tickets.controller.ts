@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Controller,
   Get,
   Post,
@@ -65,13 +66,46 @@ export class TicketsController {
     @Query('designation') designation: string = '',
     @Headers('Companyid') companyIdString?: string,
     @Query('companyId') queryCompanyId?: string,
-    @Query('excludeCompanyId') excludeCompanyIdStr?: string
+    @Query('excludeCompanyId') excludeCompanyIdStr?: string,
+    @Query('updatedAfter') updatedAfter?: string,
+    @Query('ids') idsStr?: string,
   ): Promise<any> {
+    if (updatedAfter !== undefined) {
+      const trimmedUpdatedAfter = updatedAfter.trim();
+      const isIsoDate =
+        /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?$/.test(
+          trimmedUpdatedAfter,
+        );
+      if (!isIsoDate || isNaN(Date.parse(trimmedUpdatedAfter))) {
+        throw new BadRequestException(
+          'Invalid updatedAfter parameter. Expected ISO-8601 date/timestamp (e.g. 2026-11-30T18:30:00Z).',
+        );
+      }
+      updatedAfter = trimmedUpdatedAfter;/*  */
+    }
+
+    let ids: number[] | undefined = undefined;
+    if (idsStr !== undefined) {
+      const trimmedIds = idsStr.trim();
+      if (!trimmedIds) {
+        throw new BadRequestException(
+          'Invalid ids parameter. Expected comma-separated positive integers.',
+        );
+      }
+      const tokens = trimmedIds.split(',').map((s) => s.trim());
+      if (tokens.some((tok) => !/^\d+$/.test(tok) || Number(tok) <= 0 || !Number.isSafeInteger(Number(tok)))) {
+        throw new BadRequestException(
+          'Invalid ids parameter. Expected comma-separated positive integers.',
+        );
+      }
+      ids = tokens.map(Number);
+    }
+
     try {
       const rawCompanyId = companyIdString || queryCompanyId;
       const companyId = rawCompanyId && !isNaN(Number(rawCompanyId)) ? Number(rawCompanyId) : null;
       const excludeCompanyId = excludeCompanyIdStr && !isNaN(Number(excludeCompanyIdStr)) ? Number(excludeCompanyIdStr) : null;
-      
+
       let teamUserIds: number[] | undefined = undefined;
       if (teamScope === 'true' && userId && designation) {
         teamUserIds = await this.teamsService.getMemberIdsForTicketFilter(Number(userId), designation);
@@ -91,6 +125,8 @@ export class TicketsController {
         companyId,
         teamUserIds,
         excludeCompanyId,
+        updatedAfter,
+        ids,
       );
       return ResponseFormatter.success(200, 'Tickets Retrieved Successfully', paginatedTickets);
     } catch (error) {

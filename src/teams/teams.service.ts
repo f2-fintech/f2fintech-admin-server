@@ -164,17 +164,19 @@ export class TeamsService {
 
   async getApplicantAndManagerName(appliedBy: number): Promise<{ applicantName: string; managerName: string }> {
     const result = { applicantName: 'N/A', managerName: 'N/A' };
-    if (!appliedBy || isNaN(Number(appliedBy))) return result;
+    const memberId = Number(appliedBy);
+    if (!appliedBy || isNaN(memberId)) return result;
 
-    const applicant = await this.userRepository.findOne({ where: { id: Number(appliedBy) } });
+    const [applicant, teamRecords] = await Promise.all([
+      this.userRepository.findOne({ where: { id: memberId } }),
+      this.teamRepository.find({
+        where: { member_id: memberId },
+        relations: ['supervisor'],
+      }),
+    ]);
     if (!applicant) return result;
 
     result.applicantName = applicant.username || 'N/A';
-
-    const teamRecords = await this.teamRepository.find({
-      where: { member_id: Number(appliedBy) },
-      relations: ['supervisor'],
-    });
 
     if (teamRecords && teamRecords.length > 0) {
       const l2Record = teamRecords.find(r => r.level === 'l2');

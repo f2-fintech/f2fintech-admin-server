@@ -182,13 +182,19 @@ export class TicketsService {
     companyId?: number,
     teamUserIds?: number[],
     excludeCompanyId?: number,
+    updatedAfter?: string,
+    ids?: number[],
   ): Promise<PaginationResult> {
     page = Number(page) || 1;
     limit = Number(limit) || 10;
     const skip = (page - 1) * limit;
+    const applicationColumnsWithoutExistingLoans = this.customerApplicationRepository.metadata.columns
+      .filter((col) => col.propertyName !== 'existing_loans')
+      .map((col) => `application.${col.propertyName}`);
 
     const query = this.ticketRepository.createQueryBuilder('ticket')
-      .leftJoinAndSelect('ticket.application', 'application') // Join application
+      .leftJoin('ticket.application', 'application') // Join application without longtext existing_loans
+      .addSelect(applicationColumnsWithoutExistingLoans)
       .leftJoinAndSelect('application.customer', 'customer') // Join customer
       .leftJoinAndSelect('customer.info', 'info') // Join customer info
       .leftJoinAndSelect(
@@ -314,9 +320,24 @@ export class TicketsService {
     const startOfMonthExpr = `DATE_SUB(CURDATE(), INTERVAL (DAYOFMONTH(CURDATE()) - 1) DAY)`;
     const endOfMonthExpr = `DATE_ADD(DATE_SUB(CURDATE(), INTERVAL (DAYOFMONTH(CURDATE()) - 1) DAY), INTERVAL 1 MONTH)`;
 
+    const parsedUpdatedAfterMs = updatedAfter ? Date.parse(updatedAfter) : NaN;
+    const updatedAfterUtc = !isNaN(parsedUpdatedAfterMs)
+      ? new Date(parsedUpdatedAfterMs).toISOString().slice(0, 19).replace('T', ' ')
+      : null;
+    const hasIdsFilter = Boolean(ids && ids.length > 0);
+
+    if (hasIdsFilter) {
+      query.andWhere('ticket.id IN (:...ids)', { ids });
+    }
+    if (updatedAfterUtc) {
+      query.andWhere('ticket.updated_at >= :updatedAfter', {
+        updatedAfter: updatedAfterUtc,
+      });
+    }
+
     if (startDate === 'all') {
       // Bypass date filter completely
-    } else if (!startDate && !endDate && (!name || name.trim() === '')) {
+    } else if (!startDate && !endDate && !updatedAfterUtc && !hasIdsFilter && (!name || name.trim() === '')) {
       // Default to current month only if no search term and no specific dates are provided
       query.andWhere('ticket.created_at >= DATE_FORMAT(NOW(), :startOfMonth)', {
         startOfMonth: '%Y-%m-01 00:00:00',
@@ -343,7 +364,7 @@ export class TicketsService {
       query.andWhere('ticket.disbursed_at >= :startDate', { startDate: parsedStartDate });
       const parsedEndDate = `${endDate.substring(0, 10)} 23:59:59`;
       query.andWhere('ticket.disbursed_at <= :endDate', { endDate: parsedEndDate });
-    } else if (status === 'disbursed' && !startDate && !endDate && (!name || name.trim() === '')) {
+    } else if (status === 'disbursed' && !startDate && !endDate && !updatedAfterUtc && !hasIdsFilter && (!name || name.trim() === '')) {
       // Default to current month only if no search term and no specific dates are provided
       query.andWhere('ticket.disbursed_at >= DATE_FORMAT(NOW(), :startOfMonth)', {
         startOfMonth: '%Y-%m-01 00:00:00',

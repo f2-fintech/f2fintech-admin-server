@@ -116,6 +116,18 @@ export class UsersService {
   ): Promise<PaginationResult<User>> {
     const queryBuilder = this.userRepository
       .createQueryBuilder('user')
+      .select([
+        'user.id',
+        'user.username',
+        'user.email',
+        'user.number',
+        'user.designation',
+        'user.gender',
+        'user.status',
+        'user.role',
+        'user.created_at',
+        'user.updated_at',
+      ])
       .where('user.status = :status', { status });
 
     // Apply search filter when provided
