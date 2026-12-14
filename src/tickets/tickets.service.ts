@@ -88,6 +88,29 @@ export class TicketsService {
     process.env.COMMISSION_WEBHOOK_URL || 'http://localhost:4000/graphql';
   private readonly MAX_RETRY_ATTEMPTS = 3;
   private readonly RETRY_DELAY_MS = 2000;
+  private readonly MAX_HEAVY_CONCURRENT = 2;
+  private activeHeavyCount = 0;
+  private readonly heavyWaitQueue: Array<() => void> = [];
+  private readonly inFlightHeavyQueries = new Map<string, Promise<PaginationResult>>();
+
+  private acquireHeavySlot(): Promise<void> {
+    if (this.activeHeavyCount < this.MAX_HEAVY_CONCURRENT) {
+      this.activeHeavyCount++;
+      return Promise.resolve();
+    }
+    return new Promise<void>((resolve) => {
+      this.heavyWaitQueue.push(resolve);
+    });
+  }
+
+  private releaseHeavySlot(): void {
+    const next = this.heavyWaitQueue.shift();
+    if (next) {
+      next();
+    } else if (this.activeHeavyCount > 0) {
+      this.activeHeavyCount--;
+    }
+  }
 
   constructor(
     @InjectRepository(Ticket)
@@ -169,6 +192,93 @@ export class TicketsService {
   }
 
   async findAllTickets(
+    page: number,
+    limit: number,
+    userId?: string | number,
+    aggregatorMemberId?: string,
+    appliedBy?: string,
+    status?: string,
+    provider?: string,
+    name?: string,
+    startDate?: string,
+    endDate?: string,
+    companyId?: number,
+    teamUserIds?: number[],
+    excludeCompanyId?: number,
+    updatedAfter?: string,
+    ids?: number[],
+  ): Promise<PaginationResult> {
+    page = Number(page) || 1;
+    limit = Number(limit) || 10;
+
+    const coalesceKey =
+      limit >= 200
+        ? JSON.stringify([
+            page,
+            limit,
+            userId ?? null,
+            aggregatorMemberId ?? null,
+            appliedBy ?? null,
+            status ?? '',
+            provider ?? '',
+            name ?? '',
+            startDate ?? '',
+            endDate ?? '',
+            companyId ?? null,
+            teamUserIds ?? null,
+            excludeCompanyId ?? null,
+            updatedAfter ?? null,
+            ids ?? null,
+          ])
+        : null;
+
+    if (coalesceKey) {
+      const existing = this.inFlightHeavyQueries.get(coalesceKey);
+      if (existing) {
+        return existing;
+      }
+    }
+
+    const run = async (): Promise<PaginationResult> => {
+      if (limit >= 500) {
+        await this.acquireHeavySlot();
+      }
+      try {
+        return await this.executeFindAllTickets(
+          page,
+          limit,
+          userId,
+          aggregatorMemberId,
+          appliedBy,
+          status,
+          provider,
+          name,
+          startDate,
+          endDate,
+          companyId,
+          teamUserIds,
+          excludeCompanyId,
+          updatedAfter,
+          ids,
+        );
+      } finally {
+        if (limit >= 500) {
+          this.releaseHeavySlot();
+        }
+        if (coalesceKey) {
+          this.inFlightHeavyQueries.delete(coalesceKey);
+        }
+      }
+    };
+
+    const promise = run();
+    if (coalesceKey) {
+      this.inFlightHeavyQueries.set(coalesceKey, promise);
+    }
+    return promise;
+  }
+
+  private async executeFindAllTickets(
     page: number,
     limit: number,
     userId?: string | number,
