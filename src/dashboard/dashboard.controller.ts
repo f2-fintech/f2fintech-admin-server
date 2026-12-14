@@ -211,4 +211,40 @@ export class DashboardController {
       );
     }
   }
+
+  @Get('tickets/disbursed-counts-by-agent')
+  async getDisbursedCountsByAgent(
+    @Query('startDate') startDate?: string,
+    @Query('endDate') endDate?: string,
+    @Query('companyId') queryCompanyId?: string,
+    @Headers('Companyid') headerCompanyId?: string,
+  ) {
+    const datePattern = /^\d{4}-\d{2}-\d{2}$/;
+    if ((startDate && !datePattern.test(startDate)) || (endDate && !datePattern.test(endDate))) {
+      throw new BadRequestException('Invalid startDate or endDate format. Expected YYYY-MM-DD');
+    }
+    if ((startDate && !endDate) || (!startDate && endDate)) {
+      throw new BadRequestException('Both startDate and endDate must be provided together');
+    }
+
+    try {
+      const rawCompanyId = queryCompanyId ?? headerCompanyId;
+      const companyIdNumber = rawCompanyId && !isNaN(Number(rawCompanyId)) ? Number(rawCompanyId) : null;
+      const result = await this.dashboardService.getDisbursedCountsByAgent(
+        startDate,
+        endDate,
+        companyIdNumber,
+      );
+      return ResponseFormatter.success(
+        200,
+        'Disbursed counts by agent retrieved successfully',
+        result,
+      );
+    } catch (error) {
+      return ResponseFormatter.error(
+        error.status || 500,
+        error.message || 'Internal server error',
+      );
+    }
+  }
 }

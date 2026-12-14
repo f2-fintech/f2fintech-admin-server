@@ -22,6 +22,48 @@ export class DashboardService {
     return this.userRepository.count();
   }
 
+  private applyDashboardDateRange(
+    qb: any,
+    status: string | null,
+    start: string,
+    end: string,
+  ): void {
+    if (status === 'disbursed') {
+      qb.andWhere('ticket.disbursed_at BETWEEN :start AND :end', { start, end });
+      return;
+    }
+    if (status === 'abnd') {
+      qb.andWhere(
+        '(ticket.abnd_at BETWEEN :start AND :end OR (ticket.abnd_at IS NULL AND ticket.created_at BETWEEN :start AND :end))',
+        { start, end },
+      );
+      return;
+    }
+    if (status === 'approved') {
+      qb.andWhere(
+        '(ticket.approved_at BETWEEN :start AND :end OR (ticket.approved_at IS NULL AND ticket.created_at BETWEEN :start AND :end))',
+        { start, end },
+      );
+      return;
+    }
+    if (!status) {
+      qb.andWhere(
+        `(
+          (ticket.status = 'disbursed' AND ticket.disbursed_at BETWEEN :start AND :end)
+          OR
+          (ticket.status = 'abnd' AND (ticket.abnd_at BETWEEN :start AND :end OR (ticket.abnd_at IS NULL AND ticket.created_at BETWEEN :start AND :end)))
+          OR
+          (ticket.status = 'approved' AND (ticket.approved_at BETWEEN :start AND :end OR (ticket.approved_at IS NULL AND ticket.created_at BETWEEN :start AND :end)))
+          OR
+          (ticket.status NOT IN ('disbursed', 'abnd', 'approved') AND ticket.created_at BETWEEN :start AND :end)
+        )`,
+        { start, end },
+      );
+      return;
+    }
+    qb.andWhere('ticket.created_at BETWEEN :start AND :end', { start, end });
+  }
+
   async findTicketsCount(id: number | number[] | null = null, status = null, date = null, month = null, year = null, companyId = null): Promise<number | { count: number; amount: number; grossAmount?: number; netAmount?: number }> {
     const where: any = {};
     const qb = this.ticketRepository.createQueryBuilder('ticket');
@@ -57,32 +99,12 @@ export class DashboardService {
       }
     }
 
-    // ✅ Year filter (if provided and month is empty)
-    if (year && !month) {
-      const startOfYear = `${year}-01-01 00:00:00`;
-      const endOfYear = `${year}-12-31 23:59:59`;
-
-      if (status === 'disbursed') {
-        qb.andWhere('ticket.disbursed_at BETWEEN :start AND :end', {
-          start: startOfYear,
-          end: endOfYear,
-        });
-      }
-      else if (status === 'abnd') {
-        qb.andWhere('(ticket.abnd_at BETWEEN :start AND :end OR (ticket.abnd_at IS NULL AND ticket.created_at BETWEEN :start AND :end))', {
-          start: startOfYear,
-          end: endOfYear,
-        });
-      }
-      else {
-        qb.andWhere('ticket.created_at BETWEEN :start AND :end', {
-          start: startOfYear,
-          end: endOfYear,
-        });
-      }
-    }
-
-    if (month) {
+    // Date filters (priority: exact date > month > year, matching dashboard dropdowns)
+    if (date) {
+      const startOfDay = `${date} 00:00:00`;
+      const endOfDay = `${date} 23:59:59`;
+      this.applyDashboardDateRange(qb, status, startOfDay, endOfDay);
+    } else if (month) {
       // Use the same reliable month calculation as getTotalTicketsByMonth
       const monthNames = ["January", "February", "March", "April", "May", "June",
         "July", "August", "September", "October", "November", "December"];
@@ -96,51 +118,11 @@ export class DashboardService {
       const startOfMonth = `${currentYear}-${monthStr}-01 00:00:00`;
       const lastDay = new Date(currentYear, monthIndex + 1, 0).getDate();
       const endOfMonth = `${currentYear}-${monthStr}-${String(lastDay).padStart(2, '0')} 23:59:59`;
-
-      if (status === 'disbursed') {
-        qb.andWhere('ticket.disbursed_at BETWEEN :start AND :end', {
-          start: startOfMonth,
-          end: endOfMonth,
-        });
-      }
-      else if (status === 'abnd') {
-        qb.andWhere('(ticket.abnd_at BETWEEN :start AND :end OR (ticket.abnd_at IS NULL AND ticket.created_at BETWEEN :start AND :end))', {
-          start: startOfMonth,
-          end: endOfMonth,
-        });
-      }
-      else {
-        qb.andWhere('ticket.created_at BETWEEN :start AND :end', {
-          start: startOfMonth,
-          end: endOfMonth,
-        });
-      }
-    }
-
-    if (date) {
-      const startOfDay = `${date} 00:00:00`;
-      const endOfDay = `${date} 23:59:59`;
-
-      if (status === 'disbursed') {
-        qb.andWhere('ticket.disbursed_at BETWEEN :start AND :end', {
-          start: startOfDay,
-          end: endOfDay,
-        });
-        const [sql, params] = qb.getQueryAndParameters();
-        console.log("Final SQL:", sql, params);
-      }
-      else if (status === 'abnd') {
-        qb.andWhere('(ticket.abnd_at BETWEEN :start AND :end OR (ticket.abnd_at IS NULL AND ticket.created_at BETWEEN :start AND :end))', {
-          start: startOfDay,
-          end: endOfDay,
-        });
-      }
-      else {
-        qb.andWhere('ticket.created_at BETWEEN :start AND :end', {
-          start: startOfDay,
-          end: endOfDay,
-        });
-      }
+      this.applyDashboardDateRange(qb, status, startOfMonth, endOfMonth);
+    } else if (year) {
+      const startOfYear = `${year}-01-01 00:00:00`;
+      const endOfYear = `${year}-12-31 23:59:59`;
+      this.applyDashboardDateRange(qb, status, startOfYear, endOfYear);
     }
 
     if (status) {
@@ -175,11 +157,11 @@ export class DashboardService {
         const raw = await qb
           .select('COUNT(DISTINCT ticket.id)', 'count')
           .addSelect(
-            'COALESCE(SUM(COALESCE(ticket.gross_disbursed_amount, ticket.disbursed_amount, 0)), 0)',
+            'COALESCE(SUM(COALESCE(NULLIF(ticket.gross_disbursed_amount, 0), ticket.disbursed_amount, 0)), 0)',
             'totalGross',
           )
           .addSelect(
-            'COALESCE(SUM(COALESCE(ticket.net_disbursed_amount, ticket.disbursed_amount, 0)), 0)',
+            'COALESCE(SUM(COALESCE(NULLIF(ticket.net_disbursed_amount, 0), ticket.disbursed_amount, 0)), 0)',
             'totalNet',
           )
           .getRawOne();
@@ -265,20 +247,12 @@ export class DashboardService {
       }
     }
 
-    // Date filters
-    if (year && !month) {
-      const startOfYear = `${year}-01-01 00:00:00`;
-      const endOfYear = `${year}-12-31 23:59:59`;
-      qb.andWhere(`(
-        (ticket.status = 'disbursed' AND ticket.disbursed_at BETWEEN :start AND :end)
-        OR
-        (ticket.status = 'abnd' AND (ticket.abnd_at BETWEEN :start AND :end OR (ticket.abnd_at IS NULL AND ticket.created_at BETWEEN :start AND :end)))
-        OR
-        (ticket.status NOT IN ('disbursed', 'abnd') AND ticket.created_at BETWEEN :start AND :end)
-      )`, { start: startOfYear, end: endOfYear });
-    }
-
-    if (month) {
+    // Date filters (priority: exact date > month > year, matching findTicketsCount)
+    if (date) {
+      const startOfDay = `${date} 00:00:00`;
+      const endOfDay = `${date} 23:59:59`;
+      this.applyDashboardDateRange(qb, null, startOfDay, endOfDay);
+    } else if (month) {
       const monthNames = ["January", "February", "March", "April", "May", "June",
         "July", "August", "September", "October", "November", "December"];
       const monthIndex = monthNames.indexOf(month);
@@ -289,26 +263,11 @@ export class DashboardService {
       const startOfMonth = `${currentYear}-${monthStr}-01 00:00:00`;
       const lastDay = new Date(currentYear, monthIndex + 1, 0).getDate();
       const endOfMonth = `${currentYear}-${monthStr}-${String(lastDay).padStart(2, '0')} 23:59:59`;
-
-      qb.andWhere(`(
-        (ticket.status = 'disbursed' AND ticket.disbursed_at BETWEEN :start AND :end)
-        OR
-        (ticket.status = 'abnd' AND (ticket.abnd_at BETWEEN :start AND :end OR (ticket.abnd_at IS NULL AND ticket.created_at BETWEEN :start AND :end)))
-        OR
-        (ticket.status NOT IN ('disbursed', 'abnd') AND ticket.created_at BETWEEN :start AND :end)
-      )`, { start: startOfMonth, end: endOfMonth });
-    }
-
-    if (date) {
-      const startOfDay = `${date} 00:00:00`;
-      const endOfDay = `${date} 23:59:59`;
-      qb.andWhere(`(
-        (ticket.status = 'disbursed' AND ticket.disbursed_at BETWEEN :start AND :end)
-        OR
-        (ticket.status = 'abnd' AND (ticket.abnd_at BETWEEN :start AND :end OR (ticket.abnd_at IS NULL AND ticket.created_at BETWEEN :start AND :end)))
-        OR
-        (ticket.status NOT IN ('disbursed', 'abnd') AND ticket.created_at BETWEEN :start AND :end)
-      )`, { start: startOfDay, end: endOfDay });
+      this.applyDashboardDateRange(qb, null, startOfMonth, endOfMonth);
+    } else if (year) {
+      const startOfYear = `${year}-01-01 00:00:00`;
+      const endOfYear = `${year}-12-31 23:59:59`;
+      this.applyDashboardDateRange(qb, null, startOfYear, endOfYear);
     }
 
     qb.groupBy('ticket.status');
@@ -403,5 +362,52 @@ export class DashboardService {
       'disbursed_at',
       Status.DISBURSED,
     );
+  }
+
+  /**
+   * Returns current-period disbursed ticket counts grouped by agent (ticket.user_id)
+   * directly from the tickets table without hydrating ticket relations.
+   */
+  async getDisbursedCountsByAgent(
+    startDate?: string,
+    endDate?: string,
+    companyId: number | null = null,
+  ): Promise<Record<string, number>> {
+    let start: string;
+    let end: string;
+
+    if (startDate && endDate) {
+      start = `${startDate} 00:00:00`;
+      end = `${endDate} 23:59:59`;
+    } else {
+      const now = new Date();
+      const year = now.getFullYear();
+      const monthStr = String(now.getMonth() + 1).padStart(2, '0');
+      const lastDay = new Date(year, now.getMonth() + 1, 0).getDate();
+      start = `${year}-${monthStr}-01 00:00:00`;
+      end = `${year}-${monthStr}-${String(lastDay).padStart(2, '0')} 23:59:59`;
+    }
+
+    const qb = this.ticketRepository
+      .createQueryBuilder('ticket')
+      .select('ticket.user_id', 'userId')
+      .addSelect('COUNT(ticket.id)', 'count')
+      .where('ticket.status = :status', { status: Status.DISBURSED })
+      .andWhere('ticket.disbursed_at BETWEEN :start AND :end', { start, end });
+
+    if (companyId && Number(companyId) !== 101) {
+      qb.andWhere('ticket.company_id = :companyId', { companyId });
+    }
+
+    qb.groupBy('ticket.user_id');
+    const rawResults = await qb.getRawMany();
+
+    const counts: Record<string, number> = {};
+    for (const row of rawResults) {
+      if (row.userId !== null && row.userId !== undefined) {
+        counts[String(row.userId)] = Number(row.count || 0);
+      }
+    }
+    return counts;
   }
 }
