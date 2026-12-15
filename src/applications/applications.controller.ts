@@ -1,9 +1,10 @@
-import { Controller, Get, Query, Param, Patch, Body, Delete } from '@nestjs/common';
+import { Controller, Get, Query, Param, Patch, Body, Delete, UseGuards, Req, UnauthorizedException } from '@nestjs/common';
 
 import { ApplicationsService } from './applications.service';
 import { UpdateApplicationDto } from './dto/update-application.dto';
 import { ResponseFormatter } from 'src/common/utility/responseFormatter';
 import { Headers } from '@nestjs/common';
+import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 
 @Controller('api/v1')
 export class ApplicationsController {
@@ -176,5 +177,25 @@ export class ApplicationsController {
         error.message || 'Internal server error',
       );
     }
+  }
+
+  @Get('customer-birthdays')
+  @UseGuards(JwtAuthGuard)
+  async getCustomerBirthdays(
+    @Req() req: { user?: { id?: number | string; sub?: number | string; omsUserId?: number | string } },
+    @Query('windowOnly') windowOnly?: string,
+  ) {
+    const rawId = req.user?.omsUserId ?? req.user?.id ?? req.user?.sub;
+    const appliedBy = Number(rawId);
+    if (!Number.isInteger(appliedBy) || appliedBy <= 0) {
+      throw new UnauthorizedException('Valid OMS user ID is required');
+    }
+
+    const useWindow = windowOnly !== 'false';
+    const data = await this.applicationsService.getCustomerBirthdaysByAppliedBy(appliedBy, useWindow);
+    return {
+      success: true,
+      data,
+    };
   }
 }
