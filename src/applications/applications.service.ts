@@ -517,7 +517,7 @@ export class ApplicationsService {
       .addSelect("DATE_FORMAT(c.dob, '%Y-%m-%d')", 'dob')
       .addSelect('MAX(a.company_id)', 'companyId')
       .addSelect('COUNT(a.id)', 'applicationCount')
-      .addSelect('MAX(a.created_at)', 'lastApplicationDate')
+      .addSelect('MAX(a.application_date)', 'lastApplicationDate')
       .where('a.applied_by = :appliedBy', { appliedBy })
       .andWhere('c.dob IS NOT NULL');
 
