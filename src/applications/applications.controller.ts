@@ -198,4 +198,19 @@ export class ApplicationsController {
       data,
     };
   }
+
+  @Get('applications/has-active')
+  async hasActiveApplications(
+    @Query('aggregatorMemberId') aggregatorMemberId?: string,
+    @Query('companyId') companyIdQuery?: string,
+    @Headers('Companyid') companyIdUpper?: string,
+    @Headers('companyid') companyIdLower?: string,
+  ) {
+    const finalCompanyId = companyIdQuery || companyIdUpper || companyIdLower;
+    const hasActive = await this.applicationsService.hasActiveApplications(
+      finalCompanyId,
+      aggregatorMemberId,
+    );
+    return ResponseFormatter.success(200, 'Active application status retrieved', { hasActive });
+  }
 }

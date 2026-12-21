@@ -9,11 +9,12 @@ import { LoanTracking } from 'src/applications/entities/loanTracking.entity';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { Customer } from './entities/customer.entity';
 import { CustomerInfo } from './entities/customerInfo.entity';
+import { Ticket } from 'src/tickets/entities/ticket.entity';
 
 @Module( {
   imports: [
     HttpModule,
-    TypeOrmModule.forFeature( [ Application, Customer, CustomerInfo, LoanTracking ] ),
+    TypeOrmModule.forFeature( [ Application, Customer, CustomerInfo, LoanTracking, Ticket ] ),
     JwtModule.registerAsync( {
       imports: [ ConfigModule ],
       inject: [ ConfigService ],

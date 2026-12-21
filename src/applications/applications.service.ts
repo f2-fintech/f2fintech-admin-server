@@ -9,6 +9,7 @@ import { LoanTracking } from 'src/applications/entities/loanTracking.entity';
 import { UpdateApplicationDto } from './dto/update-application.dto';
 import { Customer } from './entities/customer.entity';
 import { CustomerInfo } from './entities/customerInfo.entity';
+import { Ticket } from 'src/tickets/entities/ticket.entity';
 
 export interface PaginationResult {
   results: any[];
@@ -30,6 +31,8 @@ export class ApplicationsService {
     private readonly customerRepository: Repository<Customer>,
     @InjectRepository(CustomerInfo)
     private readonly customerInfoRepository: Repository<CustomerInfo>,
+    @InjectRepository(Ticket)
+    private readonly ticketRepository: Repository<Ticket>,
   ) { }
 
 
@@ -546,5 +549,52 @@ export class ApplicationsService {
       applicationCount: Number(r.applicationCount || 0),
       lastApplicationDate: r.lastApplicationDate ? new Date(r.lastApplicationDate) : null,
     }));
+  }
+
+  /**
+   * Lightweight existence check for active tickets (not disbursed/rejected)
+   * or unpicked applications (is_picked = 0), matching findAllTickets and getApplicationData filters.
+   */
+  async hasActiveApplications(
+    companyId?: string,
+    aggregatorMemberId?: string,
+  ): Promise<boolean> {
+    const parsedCompanyId = companyId && !isNaN(Number(companyId)) ? Number(companyId) : null;
+
+    const ticketQb = this.ticketRepository
+      .createQueryBuilder('ticket')
+      .select('1')
+      .where("(ticket.status IS NULL OR LOWER(TRIM(ticket.status)) NOT IN ('disbursed', 'rejected'))")
+      .limit(1);
+
+    if (parsedCompanyId && parsedCompanyId !== 101) {
+      ticketQb.andWhere('ticket.companyId = :companyId', { companyId: parsedCompanyId });
+    }
+    if (aggregatorMemberId) {
+      ticketQb
+        .innerJoin('ticket.application', 'application')
+        .andWhere('application.aggregator_member_id = :aggregatorMemberId', { aggregatorMemberId });
+    }
+
+    const activeTicket = await ticketQb.getRawOne();
+    if (activeTicket) {
+      return true;
+    }
+
+    const appQb = this.applicationRepository
+      .createQueryBuilder('application')
+      .select('1')
+      .where('application.is_picked = :isPicked', { isPicked: 0 })
+      .limit(1);
+
+    if (parsedCompanyId && parsedCompanyId !== 101) {
+      appQb.andWhere('application.company_id = :companyId', { companyId: parsedCompanyId });
+    }
+    if (aggregatorMemberId) {
+      appQb.andWhere('application.aggregator_member_id = :aggregatorMemberId', { aggregatorMemberId });
+    }
+
+    const unpickedApp = await appQb.getRawOne();
+    return Boolean(unpickedApp);
   }
 }
