@@ -77,24 +77,25 @@ export class DashboardService {
       const idToFetch = Array.isArray(id) ? id[0] : id;
       const user_info = await this.userRepository.findOne({ where: { id: idToFetch } });
 
-      if (user_info.role && user_info.role !== 'admin' && user_info.role !== 'sub admin') {
+      if (user_info?.role && user_info.role !== 'admin' && user_info.role !== 'sub admin') {
         if (user_info.role === 'sales') {
           // For sales users, join with application and filter by applied_by
           qb.leftJoinAndSelect('ticket.application', 'application');
           if (Array.isArray(id)) {
-            qb.where('application.applied_by IN (:...userIds)', { userIds: id });
+            qb.andWhere('application.applied_by IN (:...userIds)', { userIds: id });
           } else {
-            qb.where('application.applied_by = :userId', { userId: id });
+            qb.andWhere('application.applied_by = :userId', { userId: id });
           }
-        }
-        else {
+        } else if (user_info.role === 'operations') {
+          // For operations users, scope strictly to tickets assigned to them (matches /ticket)
+          if (Array.isArray(id)) {
+            qb.andWhere('ticket.user_id IN (:...userIds)', { userIds: id });
+          } else {
+            qb.andWhere('ticket.user_id = :userId', { userId: id });
+          }
+        } else {
           qb.leftJoinAndSelect('users', 'user', 'user.id = ticket.user_id')
-            .where('user.role = :role', { role: user_info.role });
-
-          // Add company filter for other roles if companyId is provided (except company 101)
-          if (companyId && Number(companyId) !== 101) {
-            qb.andWhere('ticket.company_id = :companyId', { companyId });
-          }
+            .andWhere('user.role = :role', { role: user_info.role });
         }
       }
     }
@@ -232,13 +233,20 @@ export class DashboardService {
       const idToFetch = Array.isArray(id) ? id[0] : id;
       const user_info = await this.userRepository.findOne({ where: { id: idToFetch } });
 
-      if (user_info.role && user_info.role !== 'admin' && user_info.role !== 'sub admin') {
+      if (user_info?.role && user_info.role !== 'admin' && user_info.role !== 'sub admin') {
         if (user_info.role === 'sales') {
           qb.leftJoin('ticket.application', 'application');
           if (Array.isArray(id)) {
             qb.andWhere('application.applied_by IN (:...userIds)', { userIds: id });
           } else {
             qb.andWhere('application.applied_by = :userId', { userId: id });
+          }
+        } else if (user_info.role === 'operations') {
+          // For operations users, scope strictly to tickets assigned to them (matches /ticket)
+          if (Array.isArray(id)) {
+            qb.andWhere('ticket.user_id IN (:...userIds)', { userIds: id });
+          } else {
+            qb.andWhere('ticket.user_id = :userId', { userId: id });
           }
         } else {
           qb.leftJoin('users', 'user', 'user.id = ticket.user_id')

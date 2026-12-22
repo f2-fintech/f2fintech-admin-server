@@ -447,41 +447,68 @@ export class TicketsService {
 
     if (startDate === 'all') {
       // Bypass date filter completely
-    } else if (!startDate && !endDate && !updatedAfterUtc && !hasIdsFilter && (!name || name.trim() === '')) {
-      // Default to current month only if no search term and no specific dates are provided
-      query.andWhere('ticket.created_at >= DATE_FORMAT(NOW(), :startOfMonth)', {
-        startOfMonth: '%Y-%m-01 00:00:00',
-      });
-      query.andWhere('ticket.created_at <= DATE_FORMAT(LAST_DAY(NOW()), :endOfMonth)', {
-        endOfMonth: '%Y-%m-%d 23:59:59',
-      });
     } else {
-      // Apply provided startDate and endDate if available
-      if (status !== 'disbursed' && startDate && startDate !== 'all') {
-        const parsedStartDate = `${startDate.substring(0, 10)} 00:00:00`;
-        query.andWhere('ticket.created_at >= :startDate', { startDate: parsedStartDate });
-      }
-      if (status !== 'disbursed' && endDate && endDate !== 'all') {
-        const parsedEndDate = `${endDate.substring(0, 10)} 23:59:59`;
-        query.andWhere('ticket.created_at <= :endDate', { endDate: parsedEndDate });
-      }
-    }
+      const hasDefaultMonthFilter =
+        !startDate && !endDate && !updatedAfterUtc && !hasIdsFilter && (!name || name.trim() === '');
+      const hasStart = Boolean(startDate && startDate !== 'all');
+      const hasEnd = Boolean(endDate && endDate !== 'all');
 
-    if (startDate === 'all') {
-      // Bypass date filter completely for disbursed status too
-    } else if (status === 'disbursed' && startDate && endDate && startDate !== 'all' && endDate !== 'all') {
-      const parsedStartDate = `${startDate.substring(0, 10)} 00:00:00`;
-      query.andWhere('ticket.disbursed_at >= :startDate', { startDate: parsedStartDate });
-      const parsedEndDate = `${endDate.substring(0, 10)} 23:59:59`;
-      query.andWhere('ticket.disbursed_at <= :endDate', { endDate: parsedEndDate });
-    } else if (status === 'disbursed' && !startDate && !endDate && !updatedAfterUtc && !hasIdsFilter && (!name || name.trim() === '')) {
-      // Default to current month only if no search term and no specific dates are provided
-      query.andWhere('ticket.disbursed_at >= DATE_FORMAT(NOW(), :startOfMonth)', {
-        startOfMonth: '%Y-%m-01 00:00:00',
-      });
-      query.andWhere('ticket.disbursed_at <= DATE_FORMAT(LAST_DAY(NOW()), :endOfMonth)', {
-        endOfMonth: '%Y-%m-%d 23:59:59',
-      });
+      if (hasDefaultMonthFilter || hasStart || hasEnd) {
+        const rangeParams: Record<string, string> = {};
+        let startExpr = '';
+        let endExpr = '';
+
+        if (hasDefaultMonthFilter) {
+          startExpr = 'DATE_FORMAT(NOW(), :ticketStartOfMonth)';
+          endExpr = 'DATE_FORMAT(LAST_DAY(NOW()), :ticketEndOfMonth)';
+          rangeParams.ticketStartOfMonth = '%Y-%m-01 00:00:00';
+          rangeParams.ticketEndOfMonth = '%Y-%m-%d 23:59:59';
+        } else {
+          if (hasStart) {
+            startExpr = ':ticketStartDate';
+            rangeParams.ticketStartDate = `${startDate.substring(0, 10)} 00:00:00`;
+          }
+          if (hasEnd) {
+            endExpr = ':ticketEndDate';
+            rangeParams.ticketEndDate = `${endDate.substring(0, 10)} 23:59:59`;
+          }
+        }
+
+        const buildRange = (col: string): string => {
+          if (startExpr && endExpr) return `${col} BETWEEN ${startExpr} AND ${endExpr}`;
+          if (startExpr) return `${col} >= ${startExpr}`;
+          return `${col} <= ${endExpr}`;
+        };
+
+        if (status === 'disbursed') {
+          query.andWhere(buildRange('ticket.disbursed_at'), rangeParams);
+        } else if (status === 'abnd') {
+          query.andWhere(
+            `(${buildRange('ticket.abnd_at')} OR (ticket.abnd_at IS NULL AND ${buildRange('ticket.created_at')}))`,
+            rangeParams,
+          );
+        } else if (status === 'approved') {
+          query.andWhere(
+            `(${buildRange('ticket.approved_at')} OR (ticket.approved_at IS NULL AND ${buildRange('ticket.created_at')}))`,
+            rangeParams,
+          );
+        } else if (!status || status === 'all' || status.trim() === '') {
+          query.andWhere(
+            `(
+              (ticket.status = 'disbursed' AND ${buildRange('ticket.disbursed_at')})
+              OR
+              (ticket.status = 'abnd' AND (${buildRange('ticket.abnd_at')} OR (ticket.abnd_at IS NULL AND ${buildRange('ticket.created_at')})))
+              OR
+              (ticket.status = 'approved' AND (${buildRange('ticket.approved_at')} OR (ticket.approved_at IS NULL AND ${buildRange('ticket.created_at')})))
+              OR
+              (ticket.status NOT IN ('disbursed', 'abnd', 'approved') AND ${buildRange('ticket.created_at')})
+            )`,
+            rangeParams,
+          );
+        } else {
+          query.andWhere(buildRange('ticket.created_at'), rangeParams);
+        }
+      }
     }
     // console.log(query.getSql(), "queyyy>>", query.getParameters());
     const [tickets, count] = await query.getManyAndCount();
