@@ -1,3 +1,6 @@
+import { LendGridApplicationsController } from './lendgrid-applications.controller';
+import { LendGridApplicationsService } from './lendgrid-applications.service';
+import { LendGridSuperAdminGuard } from './lendgrid-super-admin.guard';
 import { Module } from '@nestjs/common';
 import { HttpModule } from '@nestjs/axios';
 import { ApplicationsController } from './applications.controller';
@@ -7,11 +10,15 @@ import { LoanTracking } from 'src/applications/entities/loanTracking.entity';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { Customer } from './entities/customer.entity';
 import { CustomerInfo } from './entities/customerInfo.entity';
+import { CustomerDocument } from './entities/customerDocuments.entity';
+import { User } from 'src/users/entities/user.entity';
+import { TeamsModule } from 'src/teams/teams.module';
+import { UsersModule } from 'src/users/users.module';
 
 @Module( {
-  imports: [ HttpModule, TypeOrmModule.forFeature( [ Application, Customer, CustomerInfo, LoanTracking ] ) ],
-  controllers: [ ApplicationsController ],
-  providers: [ ApplicationsService ],
+  imports: [ HttpModule, TeamsModule, UsersModule, TypeOrmModule.forFeature( [ Application, Customer, CustomerInfo, LoanTracking, CustomerDocument, User ] ) ],
+  controllers: [ ApplicationsController, LendGridApplicationsController ],
+  providers: [ ApplicationsService, LendGridApplicationsService, LendGridSuperAdminGuard ],
   exports: [ ApplicationsService ],
 } )
 export class ApplicationsModule { }

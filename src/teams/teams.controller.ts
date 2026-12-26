@@ -50,7 +50,7 @@ export class TeamsController {
   @Get('my-team-member-ids/:userId')
   async getMyTeamMemberIds(
     @Param('userId') userId: string,
-    @Query('designation') designation: string,
+    @Query('designation') designation?: string,
     @Query('role') role: string = 'sales',
   ) {
     const memberIds = await this.teamsService.getMemberIdsForTicketFilter(+userId, designation, role);
@@ -60,7 +60,7 @@ export class TeamsController {
   @Get('my-subordinates/:userId')
   async getMySubordinates(
     @Param('userId') userId: string,
-    @Query('designation') designation: string,
+    @Query('designation') designation?: string,
     @Query('role') role: string = 'sales',
   ) {
     const subordinates = await this.teamsService.getSubordinates(+userId, designation, role);

@@ -11,7 +11,10 @@ async function bootstrap() {
   app.use(urlencoded({ limit: '50mb', extended: true }));
   app.enableCors({
     origin: [
+      'http://127.0.0.1:3000',
       'http://localhost:3000',                // Local development
+      'http://127.0.0.1:3002',
+      'http://localhost:3002',                // OMS Admin local port when 3000 is used
       'http://localhost:5173',
       'https://admin-f2fintech.netlify.app',  // Admin portal on Netlify
       'https://web.f2fintech.in',

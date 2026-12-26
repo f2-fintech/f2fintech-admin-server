@@ -1,3 +1,4 @@
+import { MobileSessionController, MobileSessions } from './mobile-sessions';
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { JwtModule } from '@nestjs/jwt';
@@ -20,8 +21,8 @@ import { ConfigModule, ConfigService } from '@nestjs/config';
       },
     } ),
   ],
-  controllers: [ UsersController ],
-  providers: [ UsersService ],
-  exports: [ UsersService ],
+  controllers: [ UsersController, MobileSessionController ],
+  providers: [ UsersService, MobileSessions ],
+  exports: [ UsersService, JwtModule ],
 } )
 export class UsersModule { }

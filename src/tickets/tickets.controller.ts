@@ -63,6 +63,7 @@ export class TicketsController {
     @Query('endDate') endDate: string = '',
     @Query('teamScope') teamScope: string = 'false',
     @Query('designation') designation: string = '',
+    @Query('memberId') memberId?: string,
     @Headers('Companyid') companyIdString?: string,
     @Query('companyId') queryCompanyId?: string,
     @Query('excludeCompanyId') excludeCompanyIdStr?: string
@@ -73,8 +74,12 @@ export class TicketsController {
       const excludeCompanyId = excludeCompanyIdStr && !isNaN(Number(excludeCompanyIdStr)) ? Number(excludeCompanyIdStr) : null;
       
       let teamUserIds: number[] | undefined = undefined;
-      if (teamScope === 'true' && userId && designation) {
-        teamUserIds = await this.teamsService.getMemberIdsForTicketFilter(Number(userId), designation);
+      if (teamScope === 'true' && userId && /^\d+$/.test(String(userId))) {
+        const resolvedTeamIds = await this.teamsService.getMemberIdsForTicketFilter(Number(userId), designation);
+        teamUserIds =
+          memberId && /^\d+$/.test(String(memberId)) && resolvedTeamIds.includes(Number(memberId))
+            ? [Number(memberId)]
+            : resolvedTeamIds;
       }
 
       const paginatedTickets = await this.ticketsService.findAllTickets(

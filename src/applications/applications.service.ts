@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { HttpService } from '@nestjs/axios';
 import { firstValueFrom } from 'rxjs';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -9,6 +9,9 @@ import { LoanTracking } from 'src/applications/entities/loanTracking.entity';
 import { UpdateApplicationDto } from './dto/update-application.dto';
 import { Customer } from './entities/customer.entity';
 import { CustomerInfo } from './entities/customerInfo.entity';
+import { CustomerDocument } from './entities/customerDocuments.entity';
+import { User } from 'src/users/entities/user.entity';
+import { TeamsService } from 'src/teams/teams.service';
 
 export interface PaginationResult {
   results: any[];
@@ -30,6 +33,12 @@ export class ApplicationsService {
     private readonly customerRepository: Repository<Customer>,
     @InjectRepository(CustomerInfo)
     private readonly customerInfoRepository: Repository<CustomerInfo>,
+    @InjectRepository(CustomerDocument)
+    private readonly customerDocumentRepository: Repository<CustomerDocument>,
+    @InjectRepository(User)
+    private readonly userRepository: Repository<User>,
+    @Optional()
+    private readonly teamsService?: TeamsService,
   ) { }
 
 
@@ -42,6 +51,9 @@ export class ApplicationsService {
     companyId?: string,
     startDate?: string,
     endDate?: string,
+    teamScope?: boolean,
+    memberId?: string,
+    designation?: string,
   ): Promise<PaginationResult> {
     page = Number(page) || 1;
     limit = Number(limit) || 10;
@@ -55,7 +67,7 @@ export class ApplicationsService {
       .leftJoinAndSelect(
         'customer.customerDocuments',
         'documents',
-        'documents.customer_id = customer.id'                     // explicit condition
+        'documents.customer_application_id = application.id'                     // explicit condition
       )
       .leftJoinAndSelect(
         'application.loanTracking',
@@ -69,9 +81,20 @@ export class ApplicationsService {
       queryBuilder.andWhere('application.company_id = :company_id', { company_id: Number(companyId) });
     }
 
-    // Add appliedBy condition if provided
+    // Add appliedBy condition if provided (with optional Manager / TL team scoping)
     if (appliedBy) {
-      if (typeof appliedBy === 'string' && appliedBy.includes(',')) {
+      if (teamScope && /^\d+$/.test(String(appliedBy)) && this.teamsService) {
+        const teamIds = await this.teamsService.getMemberIdsForTicketFilter(
+          Number(appliedBy),
+          designation,
+          'sales',
+        );
+        const scopedIds =
+          memberId && /^\d+$/.test(String(memberId)) && teamIds.includes(Number(memberId))
+            ? [Number(memberId)]
+            : teamIds;
+        queryBuilder.andWhere('application.applied_by IN (:...appliedBy)', { appliedBy: scopedIds });
+      } else if (typeof appliedBy === 'string' && appliedBy.includes(',')) {
         queryBuilder.andWhere('application.applied_by IN (:...appliedBy)', { appliedBy: appliedBy.split(',').map(Number) });
       } else {
         queryBuilder.andWhere('application.applied_by = :appliedBy', { appliedBy: Number(appliedBy) });
@@ -128,6 +151,10 @@ export class ApplicationsService {
       .take(limit)
       .getManyAndCount();
 
+    const userNameMap = this.teamsService
+      ? await this.teamsService.getUserNamesByIds(applications.map((a) => a.applied_by))
+      : new Map<number, string>();
+
     // Map results
     const results = applications.map((application) => {
       const { customer, loanTracking, amount, loan_category, provider, tenure, application_date, id } = application;
@@ -159,6 +186,7 @@ export class ApplicationsService {
         existingLoans: application.existing_loans,
         source: application.source,
         appliedBy: application.applied_by ?? null,
+        appliedByName: application.applied_by ? (userNameMap.get(Number(application.applied_by)) ?? null) : null,
       };
     });
 
@@ -328,10 +356,18 @@ export class ApplicationsService {
     if (!application) {
       throw new NotFoundException(`Application with ID ${id} not found`);
     }
+    if (application.customer?.customerDocuments) {
+      const isScoped = Number(application.scoped_docs) === 1;
+      application.customer.customerDocuments = application.customer.customerDocuments.filter(
+        (doc) =>
+          Number(doc.customer_application_id) === Number(id) ||
+          (!isScoped && doc.customer_application_id == null),
+      );
+    }
     return application;
   }
 
-  async getCustomerFullDetails(customerId: number): Promise<any> {
+  async getCustomerFullDetails(customerId: number, applicationId?: number): Promise<any> {
     const customer = await this.customerRepository.findOne({
       where: { id: customerId },
       relations: ['info', 'customerDocuments', 'applications'],
@@ -339,6 +375,18 @@ export class ApplicationsService {
 
     if (!customer) {
       throw new NotFoundException(`Customer with ID ${customerId} not found`);
+    }
+
+    if (applicationId && customer.customerDocuments) {
+      const targetApp = customer.applications?.find(
+        (app) => Number(app.id) === Number(applicationId),
+      );
+      const isScoped = targetApp ? Number(targetApp.scoped_docs) === 1 : true;
+      customer.customerDocuments = customer.customerDocuments.filter(
+        (doc) =>
+          Number(doc.customer_application_id) === Number(applicationId) ||
+          (!isScoped && doc.customer_application_id == null),
+      );
     }
 
     return customer;
@@ -461,5 +509,29 @@ export class ApplicationsService {
       console.error(`Error deleting application ${applicationId}:`, error);
       throw error; // Let the controller handle the error response
     }
+  }
+
+  async verifyDocumentDeletePermission(userId?: number, tokenRole?: string): Promise<boolean> {
+    const allowedRoles = new Set(['admin', 'super admin', 'operations']);
+    if (userId && Number.isFinite(userId)) {
+      const user = await this.userRepository.findOne({ where: { id: userId } });
+      if (!user) return false;
+      const status = String(user.status || '').trim().toLowerCase();
+      if (status && status !== 'active') return false;
+      const dbRole = String(user.role || '').trim().toLowerCase();
+      return allowedRoles.has(dbRole);
+    }
+    const role = String(tokenRole || '').trim().toLowerCase();
+    return allowedRoles.has(role);
+  }
+
+  async deleteCustomerDocument(documentId: number): Promise<void> {
+    const doc = await this.customerDocumentRepository.findOne({
+      where: { id: documentId },
+    });
+    if (!doc) {
+      throw new NotFoundException(`Document with ID ${documentId} not found`);
+    }
+    await this.customerDocumentRepository.remove(doc);
   }
 }

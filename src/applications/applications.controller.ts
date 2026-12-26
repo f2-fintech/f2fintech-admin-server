@@ -1,4 +1,5 @@
-import { Controller, Get, Query, Param, Patch, Body, Delete } from '@nestjs/common';
+import { Controller, Get, Query, Param, Patch, Body, Delete, ForbiddenException, UnauthorizedException, HttpException } from '@nestjs/common';
+import { JwtService } from '@nestjs/jwt';
 
 import { ApplicationsService } from './applications.service';
 import { UpdateApplicationDto } from './dto/update-application.dto';
@@ -7,7 +8,10 @@ import { Headers } from '@nestjs/common';
 
 @Controller('api/v1')
 export class ApplicationsController {
-  constructor(private readonly applicationsService: ApplicationsService) { }
+  constructor(
+    private readonly applicationsService: ApplicationsService,
+    private readonly jwtService: JwtService,
+  ) { }
 
   @Get('get-customer-loan-applications')
   async getLoanApplications(
@@ -19,17 +23,36 @@ export class ApplicationsController {
     @Query('startDate') startDate?: string,
     @Query('endDate') endDate?: string,
     @Query('companyId') companyIdQuery?: string,
+    @Query('teamScope') teamScope?: string,
+    @Query('memberId') memberId?: string,
+    @Query('designation') designation?: string,
     @Headers('companyid') companyIdString?: string
   ): Promise<any> {
     const finalCompanyId = companyIdQuery || companyIdString;
-    const customerApplications = await this.applicationsService.getApplicationData(page, limit, appliedBy, aggregatorMemberId, searchTerm, finalCompanyId, startDate, endDate);
+    const customerApplications = await this.applicationsService.getApplicationData(
+      page,
+      limit,
+      appliedBy,
+      aggregatorMemberId,
+      searchTerm,
+      finalCompanyId,
+      startDate,
+      endDate,
+      teamScope === 'true',
+      memberId,
+      designation,
+    );
     return ResponseFormatter.success(200, 'Applications Retrieved Successfully', customerApplications);
   }
 
   @Get('get-customer-full-details/:customerId')
-  async getCustomerFullDetails(@Param('customerId') customerId: string) {
+  async getCustomerFullDetails(
+    @Param('customerId') customerId: string,
+    @Query('applicationId') applicationId?: string,
+  ) {
     try {
-      const customer = await this.applicationsService.getCustomerFullDetails(+customerId);
+      const appIdNum = applicationId && /^\d+$/.test(applicationId) ? Number(applicationId) : undefined;
+      const customer = await this.applicationsService.getCustomerFullDetails(+customerId, appIdNum);
       return ResponseFormatter.success(200, 'Customer details retrieved successfully', customer);
     } catch (error) {
       return ResponseFormatter.error(error.status || 404, error.message || 'Customer not found');
@@ -175,6 +198,49 @@ export class ApplicationsController {
         error.status || 500,
         error.message || 'Internal server error',
       );
+    }
+  }
+
+  @Delete('delete-document/:documentId')
+  async deleteDocument(
+    @Param('documentId') documentId: string,
+    @Headers('x-access-token') xAccessToken?: string,
+    @Headers('authorization') authorization?: string,
+  ) {
+    try {
+      const docId = Number(documentId);
+      if (!Number.isFinite(docId) || docId <= 0) {
+        throw new HttpException('Valid document ID is required', 400);
+      }
+
+      const bearerToken = authorization?.startsWith('Bearer ')
+        ? authorization.slice(7).trim()
+        : undefined;
+      const token = (xAccessToken || bearerToken || '').trim();
+      if (!token) {
+        throw new UnauthorizedException('Authentication token is required');
+      }
+
+      let payload: any;
+      try {
+        payload = await this.jwtService.verifyAsync(token);
+      } catch {
+        throw new UnauthorizedException('Invalid or expired token');
+      }
+
+      const actor = await this.applicationsService.verifyDocumentDeletePermission(Number(payload?.id), payload?.role);
+      if (!actor) {
+        throw new ForbiddenException('Only Admin or Operations users can delete documents');
+      }
+
+      await this.applicationsService.deleteCustomerDocument(docId);
+      return ResponseFormatter.success(200, 'Document deleted successfully', { id: docId });
+    } catch (error) {
+      if (error instanceof HttpException) {
+        throw error;
+      }
+      console.error('Error deleting document:', error);
+      throw new HttpException(error?.message || 'Internal server error', error?.status || 500);
     }
   }
 }

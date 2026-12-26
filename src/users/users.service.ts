@@ -83,6 +83,10 @@ export class UsersService {
       throw new UnauthorizedException('Invalid Password');
     }
 
+    return this.issueLogin(user);
+  }
+
+  issueLogin(user: User) {
     // Include company information in the JWT payload
     const payload = {
       username: user.username,
@@ -108,15 +112,35 @@ export class UsersService {
   }
 
   async findAll(
-    page: number,
-    limit: number,
+    page: number = 1,
+    limit: number = 100,
     status: Status = Status.ACTIVE,
     userRole?: string,
     search?: string,
+    role?: string,
   ): Promise<PaginationResult<User>> {
+    const safePage = Number(page) > 0 ? Number(page) : 1;
+    const safeLimit = Number(limit) > 0 ? Number(limit) : 100;
+
     const queryBuilder = this.userRepository
       .createQueryBuilder('user')
+      .select([
+        'user.id',
+        'user.username',
+        'user.email',
+        'user.number',
+        'user.designation',
+        'user.gender',
+        'user.status',
+        'user.role',
+        'user.created_at',
+        'user.updated_at',
+      ])
       .where('user.status = :status', { status });
+
+    if (role && role.trim()) {
+      queryBuilder.andWhere('user.role = :role', { role: role.trim() });
+    }
 
     // Apply search filter when provided
     if (search && search.trim()) {
@@ -127,15 +151,15 @@ export class UsersService {
     }
 
     const [results, count] = await queryBuilder
-      .skip((page - 1) * limit)
-      .take(limit)
+      .skip((safePage - 1) * safeLimit)
+      .take(safeLimit)
       .orderBy('user.updated_at', 'DESC')
       .getManyAndCount();
 
     return {
       results,
       count,
-      pages: Math.ceil(count / limit),
+      pages: Math.ceil(count / safeLimit),
     };
   }
 
