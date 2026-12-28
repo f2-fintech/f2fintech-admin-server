@@ -11,12 +11,26 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { Customer } from './entities/customer.entity';
 import { CustomerInfo } from './entities/customerInfo.entity';
 import { CustomerDocument } from './entities/customerDocuments.entity';
+import { Ticket } from 'src/tickets/entities/ticket.entity';
 import { User } from 'src/users/entities/user.entity';
 import { TeamsModule } from 'src/teams/teams.module';
 import { UsersModule } from 'src/users/users.module';
 
 @Module( {
-  imports: [ HttpModule, TeamsModule, UsersModule, TypeOrmModule.forFeature( [ Application, Customer, CustomerInfo, LoanTracking, CustomerDocument, User ] ) ],
+  imports: [
+    HttpModule,
+    TeamsModule,
+    UsersModule,
+    TypeOrmModule.forFeature( [
+      Application,
+      Customer,
+      CustomerInfo,
+      LoanTracking,
+      Ticket,
+      CustomerDocument,
+      User,
+    ] ),
+  ],
   controllers: [ ApplicationsController, LendGridApplicationsController ],
   providers: [ ApplicationsService, LendGridApplicationsService, LendGridSuperAdminGuard ],
   exports: [ ApplicationsService ],

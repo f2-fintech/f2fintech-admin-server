@@ -1,10 +1,11 @@
-import { Controller, Get, Query, Param, Patch, Body, Delete, ForbiddenException, UnauthorizedException, HttpException } from '@nestjs/common';
+import { Controller, Get, Query, Param, Patch, Body, Delete, ForbiddenException, UnauthorizedException, HttpException, UseGuards, Req } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 
 import { ApplicationsService } from './applications.service';
 import { UpdateApplicationDto } from './dto/update-application.dto';
 import { ResponseFormatter } from 'src/common/utility/responseFormatter';
 import { Headers } from '@nestjs/common';
+import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 
 @Controller('api/v1')
 export class ApplicationsController {
@@ -242,5 +243,40 @@ export class ApplicationsController {
       console.error('Error deleting document:', error);
       throw new HttpException(error?.message || 'Internal server error', error?.status || 500);
     }
+  }
+
+  @Get('customer-birthdays')
+  @UseGuards(JwtAuthGuard)
+  async getCustomerBirthdays(
+    @Req() req: { user?: { id?: number | string; sub?: number | string; omsUserId?: number | string } },
+    @Query('windowOnly') windowOnly?: string,
+  ) {
+    const rawId = req.user?.omsUserId ?? req.user?.id ?? req.user?.sub;
+    const appliedBy = Number(rawId);
+    if (!Number.isInteger(appliedBy) || appliedBy <= 0) {
+      throw new UnauthorizedException('Valid OMS user ID is required');
+    }
+
+    const useWindow = windowOnly !== 'false';
+    const data = await this.applicationsService.getCustomerBirthdaysByAppliedBy(appliedBy, useWindow);
+    return {
+      success: true,
+      data,
+    };
+  }
+
+  @Get('applications/has-active')
+  async hasActiveApplications(
+    @Query('aggregatorMemberId') aggregatorMemberId?: string,
+    @Query('companyId') companyIdQuery?: string,
+    @Headers('Companyid') companyIdUpper?: string,
+    @Headers('companyid') companyIdLower?: string,
+  ) {
+    const finalCompanyId = companyIdQuery || companyIdUpper || companyIdLower;
+    const hasActive = await this.applicationsService.hasActiveApplications(
+      finalCompanyId,
+      aggregatorMemberId,
+    );
+    return ResponseFormatter.success(200, 'Active application status retrieved', { hasActive });
   }
 }

@@ -10,6 +10,7 @@ import { UpdateApplicationDto } from './dto/update-application.dto';
 import { Customer } from './entities/customer.entity';
 import { CustomerInfo } from './entities/customerInfo.entity';
 import { CustomerDocument } from './entities/customerDocuments.entity';
+import { Ticket } from 'src/tickets/entities/ticket.entity';
 import { User } from 'src/users/entities/user.entity';
 import { TeamsService } from 'src/teams/teams.service';
 
@@ -35,6 +36,8 @@ export class ApplicationsService {
     private readonly customerInfoRepository: Repository<CustomerInfo>,
     @InjectRepository(CustomerDocument)
     private readonly customerDocumentRepository: Repository<CustomerDocument>,
+    @InjectRepository(Ticket)
+    private readonly ticketRepository: Repository<Ticket>,
     @InjectRepository(User)
     private readonly userRepository: Repository<User>,
     @Optional()
@@ -533,5 +536,137 @@ export class ApplicationsService {
       throw new NotFoundException(`Document with ID ${documentId} not found`);
     }
     await this.customerDocumentRepository.remove(doc);
+  }
+
+  private buildIstMonthDayCodes(daysBefore = 7, daysAfter = 30): number[] {
+    const IST_OFFSET_MS = 330 * 60 * 1000;
+    const nowIst = new Date(Date.now() + IST_OFFSET_MS);
+    const istYear = nowIst.getUTCFullYear();
+    const istMonth = nowIst.getUTCMonth(); // 0-indexed
+    const istDay = nowIst.getUTCDate();
+
+    const codes = new Set<number>();
+
+    // Window [-daysBefore, +daysAfter] around today in IST
+    for (let offset = -daysBefore; offset <= daysAfter; offset++) {
+      const d = new Date(Date.UTC(istYear, istMonth, istDay + offset));
+      codes.add((d.getUTCMonth() + 1) * 100 + d.getUTCDate());
+    }
+
+    // All days of current IST month for the "This Month" tab
+    const daysInMonth = new Date(Date.UTC(istYear, istMonth + 1, 0)).getUTCDate();
+    for (let day = 1; day <= daysInMonth; day++) {
+      codes.add((istMonth + 1) * 100 + day);
+    }
+
+    // Include Feb 29 whenever Feb 28 is in the window
+    if (codes.has(228)) {
+      codes.add(229);
+    }
+
+    return Array.from(codes);
+  }
+
+  async getCustomerBirthdaysByAppliedBy(
+    appliedBy: number,
+    windowOnly = true,
+  ): Promise<
+    Array<{
+      customerId: number;
+      name: string;
+      email: string;
+      contact: string;
+      dob: string;
+      companyId: number | null;
+      applicationCount: number;
+      lastApplicationDate: Date | null;
+    }>
+  > {
+    const qb = this.customerRepository
+      .createQueryBuilder('c')
+      .innerJoin(Application, 'a', 'a.customer_id = c.id')
+      .select('c.id', 'customerId')
+      .addSelect('c.name', 'name')
+      .addSelect('c.email', 'email')
+      .addSelect('c.contact', 'contact')
+      .addSelect("DATE_FORMAT(c.dob, '%Y-%m-%d')", 'dob')
+      .addSelect('MAX(a.company_id)', 'companyId')
+      .addSelect('COUNT(a.id)', 'applicationCount')
+      .addSelect('MAX(a.application_date)', 'lastApplicationDate')
+      .where('a.applied_by = :appliedBy', { appliedBy })
+      .andWhere('c.dob IS NOT NULL');
+
+    if (windowOnly) {
+      const monthDayCodes = this.buildIstMonthDayCodes(7, 30);
+      qb.andWhere('(MONTH(c.dob) * 100 + DAY(c.dob)) IN (:...monthDayCodes)', {
+        monthDayCodes,
+      });
+    }
+
+    const rows = await qb
+      .groupBy('c.id')
+      .addGroupBy('c.name')
+      .addGroupBy('c.email')
+      .addGroupBy('c.contact')
+      .addGroupBy('c.dob')
+      .getRawMany();
+
+    return rows.map((r) => ({
+      customerId: Number(r.customerId),
+      name: r.name || '',
+      email: r.email || '',
+      contact: r.contact || '',
+      dob: r.dob,
+      companyId: r.companyId != null ? Number(r.companyId) : null,
+      applicationCount: Number(r.applicationCount || 0),
+      lastApplicationDate: r.lastApplicationDate ? new Date(r.lastApplicationDate) : null,
+    }));
+  }
+
+  /**
+   * Lightweight existence check for active tickets (not disbursed/rejected)
+   * or unpicked applications (is_picked = 0), matching findAllTickets and getApplicationData filters.
+   */
+  async hasActiveApplications(
+    companyId?: string,
+    aggregatorMemberId?: string,
+  ): Promise<boolean> {
+    const parsedCompanyId = companyId && !isNaN(Number(companyId)) ? Number(companyId) : null;
+
+    const ticketQb = this.ticketRepository
+      .createQueryBuilder('ticket')
+      .select('1')
+      .where("(ticket.status IS NULL OR LOWER(TRIM(ticket.status)) NOT IN ('disbursed', 'rejected'))")
+      .limit(1);
+
+    if (parsedCompanyId && parsedCompanyId !== 101) {
+      ticketQb.andWhere('ticket.companyId = :companyId', { companyId: parsedCompanyId });
+    }
+    if (aggregatorMemberId) {
+      ticketQb
+        .innerJoin('ticket.application', 'application')
+        .andWhere('application.aggregator_member_id = :aggregatorMemberId', { aggregatorMemberId });
+    }
+
+    const activeTicket = await ticketQb.getRawOne();
+    if (activeTicket) {
+      return true;
+    }
+
+    const appQb = this.applicationRepository
+      .createQueryBuilder('application')
+      .select('1')
+      .where('application.is_picked = :isPicked', { isPicked: 0 })
+      .limit(1);
+
+    if (parsedCompanyId && parsedCompanyId !== 101) {
+      appQb.andWhere('application.company_id = :companyId', { companyId: parsedCompanyId });
+    }
+    if (aggregatorMemberId) {
+      appQb.andWhere('application.aggregator_member_id = :aggregatorMemberId', { aggregatorMemberId });
+    }
+
+    const unpickedApp = await appQb.getRawOne();
+    return Boolean(unpickedApp);
   }
 }

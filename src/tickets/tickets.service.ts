@@ -88,6 +88,29 @@ export class TicketsService {
     process.env.COMMISSION_WEBHOOK_URL || 'http://localhost:4000/graphql';
   private readonly MAX_RETRY_ATTEMPTS = 3;
   private readonly RETRY_DELAY_MS = 2000;
+  private readonly MAX_HEAVY_CONCURRENT = 2;
+  private activeHeavyCount = 0;
+  private readonly heavyWaitQueue: Array<() => void> = [];
+  private readonly inFlightHeavyQueries = new Map<string, Promise<PaginationResult>>();
+
+  private acquireHeavySlot(): Promise<void> {
+    if (this.activeHeavyCount < this.MAX_HEAVY_CONCURRENT) {
+      this.activeHeavyCount++;
+      return Promise.resolve();
+    }
+    return new Promise<void>((resolve) => {
+      this.heavyWaitQueue.push(resolve);
+    });
+  }
+
+  private releaseHeavySlot(): void {
+    const next = this.heavyWaitQueue.shift();
+    if (next) {
+      next();
+    } else if (this.activeHeavyCount > 0) {
+      this.activeHeavyCount--;
+    }
+  }
 
   constructor(
     @InjectRepository(Ticket)
@@ -182,13 +205,106 @@ export class TicketsService {
     companyId?: number,
     teamUserIds?: number[],
     excludeCompanyId?: number,
+    updatedAfter?: string,
+    ids?: number[],
+  ): Promise<PaginationResult> {
+    page = Number(page) || 1;
+    limit = Number(limit) || 10;
+
+    const coalesceKey =
+      limit >= 200
+        ? JSON.stringify([
+            page,
+            limit,
+            userId ?? null,
+            aggregatorMemberId ?? null,
+            appliedBy ?? null,
+            status ?? '',
+            provider ?? '',
+            name ?? '',
+            startDate ?? '',
+            endDate ?? '',
+            companyId ?? null,
+            teamUserIds ?? null,
+            excludeCompanyId ?? null,
+            updatedAfter ?? null,
+            ids ?? null,
+          ])
+        : null;
+
+    if (coalesceKey) {
+      const existing = this.inFlightHeavyQueries.get(coalesceKey);
+      if (existing) {
+        return existing;
+      }
+    }
+
+    const run = async (): Promise<PaginationResult> => {
+      if (limit >= 500) {
+        await this.acquireHeavySlot();
+      }
+      try {
+        return await this.executeFindAllTickets(
+          page,
+          limit,
+          userId,
+          aggregatorMemberId,
+          appliedBy,
+          status,
+          provider,
+          name,
+          startDate,
+          endDate,
+          companyId,
+          teamUserIds,
+          excludeCompanyId,
+          updatedAfter,
+          ids,
+        );
+      } finally {
+        if (limit >= 500) {
+          this.releaseHeavySlot();
+        }
+        if (coalesceKey) {
+          this.inFlightHeavyQueries.delete(coalesceKey);
+        }
+      }
+    };
+
+    const promise = run();
+    if (coalesceKey) {
+      this.inFlightHeavyQueries.set(coalesceKey, promise);
+    }
+    return promise;
+  }
+
+  private async executeFindAllTickets(
+    page: number,
+    limit: number,
+    userId?: string | number,
+    aggregatorMemberId?: string,
+    appliedBy?: string,
+    status?: string,
+    provider?: string,
+    name?: string,
+    startDate?: string,
+    endDate?: string,
+    companyId?: number,
+    teamUserIds?: number[],
+    excludeCompanyId?: number,
+    updatedAfter?: string,
+    ids?: number[],
   ): Promise<PaginationResult> {
     page = Number(page) || 1;
     limit = Number(limit) || 10;
     const skip = (page - 1) * limit;
+    const applicationColumnsWithoutExistingLoans = this.customerApplicationRepository.metadata.columns
+      .filter((col) => col.propertyName !== 'existing_loans')
+      .map((col) => `application.${col.propertyName}`);
 
     const query = this.ticketRepository.createQueryBuilder('ticket')
-      .leftJoinAndSelect('ticket.application', 'application') // Join application
+      .leftJoin('ticket.application', 'application') // Join application without longtext existing_loans
+      .addSelect(applicationColumnsWithoutExistingLoans)
       .leftJoinAndSelect('application.customer', 'customer') // Join customer
       .leftJoinAndSelect('customer.info', 'info') // Join customer info
       .leftJoinAndSelect(
@@ -316,43 +432,85 @@ export class TicketsService {
     const startOfMonthExpr = `DATE_SUB(CURDATE(), INTERVAL (DAYOFMONTH(CURDATE()) - 1) DAY)`;
     const endOfMonthExpr = `DATE_ADD(DATE_SUB(CURDATE(), INTERVAL (DAYOFMONTH(CURDATE()) - 1) DAY), INTERVAL 1 MONTH)`;
 
-    if (startDate === 'all') {
-      // Bypass date filter completely
-    } else if (!startDate && !endDate && (!name || name.trim() === '')) {
-      // Default to current month only if no search term and no specific dates are provided
-      query.andWhere('ticket.created_at >= DATE_FORMAT(NOW(), :startOfMonth)', {
-        startOfMonth: '%Y-%m-01 00:00:00',
+    const parsedUpdatedAfterMs = updatedAfter ? Date.parse(updatedAfter) : NaN;
+    const updatedAfterUtc = !isNaN(parsedUpdatedAfterMs)
+      ? new Date(parsedUpdatedAfterMs).toISOString().slice(0, 19).replace('T', ' ')
+      : null;
+    const hasIdsFilter = Boolean(ids && ids.length > 0);
+
+    if (hasIdsFilter) {
+      query.andWhere('ticket.id IN (:...ids)', { ids });
+    }
+    if (updatedAfterUtc) {
+      query.andWhere('ticket.updated_at >= :updatedAfter', {
+        updatedAfter: updatedAfterUtc,
       });
-      query.andWhere('ticket.created_at <= DATE_FORMAT(LAST_DAY(NOW()), :endOfMonth)', {
-        endOfMonth: '%Y-%m-%d 23:59:59',
-      });
-    } else {
-      // Apply provided startDate and endDate if available
-      if (status !== 'disbursed' && startDate && startDate !== 'all') {
-        const parsedStartDate = `${startDate.substring(0, 10)} 00:00:00`;
-        query.andWhere('ticket.created_at >= :startDate', { startDate: parsedStartDate });
-      }
-      if (status !== 'disbursed' && endDate && endDate !== 'all') {
-        const parsedEndDate = `${endDate.substring(0, 10)} 23:59:59`;
-        query.andWhere('ticket.created_at <= :endDate', { endDate: parsedEndDate });
-      }
     }
 
     if (startDate === 'all') {
-      // Bypass date filter completely for disbursed status too
-    } else if (status === 'disbursed' && startDate && endDate && startDate !== 'all' && endDate !== 'all') {
-      const parsedStartDate = `${startDate.substring(0, 10)} 00:00:00`;
-      query.andWhere('ticket.disbursed_at >= :startDate', { startDate: parsedStartDate });
-      const parsedEndDate = `${endDate.substring(0, 10)} 23:59:59`;
-      query.andWhere('ticket.disbursed_at <= :endDate', { endDate: parsedEndDate });
-    } else if (status === 'disbursed' && !startDate && !endDate && (!name || name.trim() === '')) {
-      // Default to current month only if no search term and no specific dates are provided
-      query.andWhere('ticket.disbursed_at >= DATE_FORMAT(NOW(), :startOfMonth)', {
-        startOfMonth: '%Y-%m-01 00:00:00',
-      });
-      query.andWhere('ticket.disbursed_at <= DATE_FORMAT(LAST_DAY(NOW()), :endOfMonth)', {
-        endOfMonth: '%Y-%m-%d 23:59:59',
-      });
+      // Bypass date filter completely
+    } else {
+      const hasDefaultMonthFilter =
+        !startDate && !endDate && !updatedAfterUtc && !hasIdsFilter && (!name || name.trim() === '');
+      const hasStart = Boolean(startDate && startDate !== 'all');
+      const hasEnd = Boolean(endDate && endDate !== 'all');
+
+      if (hasDefaultMonthFilter || hasStart || hasEnd) {
+        const rangeParams: Record<string, string> = {};
+        let startExpr = '';
+        let endExpr = '';
+
+        if (hasDefaultMonthFilter) {
+          startExpr = 'DATE_FORMAT(NOW(), :ticketStartOfMonth)';
+          endExpr = 'DATE_FORMAT(LAST_DAY(NOW()), :ticketEndOfMonth)';
+          rangeParams.ticketStartOfMonth = '%Y-%m-01 00:00:00';
+          rangeParams.ticketEndOfMonth = '%Y-%m-%d 23:59:59';
+        } else {
+          if (hasStart) {
+            startExpr = ':ticketStartDate';
+            rangeParams.ticketStartDate = `${startDate.substring(0, 10)} 00:00:00`;
+          }
+          if (hasEnd) {
+            endExpr = ':ticketEndDate';
+            rangeParams.ticketEndDate = `${endDate.substring(0, 10)} 23:59:59`;
+          }
+        }
+
+        const buildRange = (col: string): string => {
+          if (startExpr && endExpr) return `${col} BETWEEN ${startExpr} AND ${endExpr}`;
+          if (startExpr) return `${col} >= ${startExpr}`;
+          return `${col} <= ${endExpr}`;
+        };
+
+        if (status === 'disbursed') {
+          query.andWhere(buildRange('ticket.disbursed_at'), rangeParams);
+        } else if (status === 'abnd') {
+          query.andWhere(
+            `(${buildRange('ticket.abnd_at')} OR (ticket.abnd_at IS NULL AND ${buildRange('ticket.created_at')}))`,
+            rangeParams,
+          );
+        } else if (status === 'approved') {
+          query.andWhere(
+            `(${buildRange('ticket.approved_at')} OR (ticket.approved_at IS NULL AND ${buildRange('ticket.created_at')}))`,
+            rangeParams,
+          );
+        } else if (!status || status === 'all' || status.trim() === '') {
+          query.andWhere(
+            `(
+              (ticket.status = 'disbursed' AND ${buildRange('ticket.disbursed_at')})
+              OR
+              (ticket.status = 'abnd' AND (${buildRange('ticket.abnd_at')} OR (ticket.abnd_at IS NULL AND ${buildRange('ticket.created_at')})))
+              OR
+              (ticket.status = 'approved' AND (${buildRange('ticket.approved_at')} OR (ticket.approved_at IS NULL AND ${buildRange('ticket.created_at')})))
+              OR
+              (ticket.status NOT IN ('disbursed', 'abnd', 'approved') AND ${buildRange('ticket.created_at')})
+            )`,
+            rangeParams,
+          );
+        } else {
+          query.andWhere(buildRange('ticket.created_at'), rangeParams);
+        }
+      }
     }
     // console.log(query.getSql(), "queyyy>>", query.getParameters());
     const [tickets, count] = await query.getManyAndCount();
