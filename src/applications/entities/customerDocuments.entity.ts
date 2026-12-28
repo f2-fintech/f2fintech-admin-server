@@ -17,8 +17,14 @@ export class CustomerDocument {
     @Column( { type: 'int' } )
     customer_id: number;
 
+    @Column( { type: 'int', nullable: true } )
+    customer_application_id: number | null;
+
     @Column( { type: 'text' } )
     document_url: string;
+
+    @Column({ type: 'varchar', length: 255, nullable: true })
+    document_name: string | null;
 
     @CreateDateColumn( { type: 'timestamp', default: () => 'CURRENT_TIMESTAMP' } )
     created_at: Date;

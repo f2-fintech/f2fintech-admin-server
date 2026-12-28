@@ -133,6 +133,9 @@ export class Application {
   @Column({ name: 'source', nullable: true })
   source: string;
 
+  @Column({ name: 'scoped_docs', type: 'tinyint', width: 1, default: 0 })
+  scoped_docs: number;
+
   @ManyToOne(() => Customer, (customer) => customer.applications)
   @JoinColumn({ name: 'customer_id' })
   customer: Customer;

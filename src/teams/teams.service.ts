@@ -101,21 +101,62 @@ export class TeamsService {
     return assignments;
   }
 
-  async getMemberIdsForTicketFilter(userId: number, designation: string, role: string = 'sales'): Promise<number[]> {
-    const levelMap: Record<string, 'l1' | 'l2'> = {
-      'sales manager': 'l2',
-      'team leader': 'l1',
-    };
+  async resolveHierarchyLevel(
+    userId: number,
+    designation?: string,
+    role: string = 'sales',
+  ): Promise<'l1' | 'l2' | null> {
+    let resolvedDesignation = (designation || '').trim().toLowerCase();
 
-    const userLevel = levelMap[designation.toLowerCase()];
+    if (!resolvedDesignation) {
+      const user = await this.userRepository.findOne({
+        where: { id: userId },
+        select: ['id', 'designation'],
+      });
+      resolvedDesignation = (user?.designation || '').trim().toLowerCase();
+    }
+
+    if (
+      resolvedDesignation.includes('sales manager') ||
+      resolvedDesignation === 'manager' ||
+      resolvedDesignation.includes('manager')
+    ) {
+      return 'l2';
+    }
+
+    if (
+      resolvedDesignation.includes('team leader') ||
+      resolvedDesignation === 'tl' ||
+      resolvedDesignation.includes('team lead')
+    ) {
+      return 'l1';
+    }
+
+    // Fallback: inspect teams table in case user was assigned as supervisor without matching designation text
+    const [hasL2Team, hasL1Team] = await Promise.all([
+      this.teamRepository.findOne({ where: { supervisor_id: userId, level: 'l2', role }, select: ['id'] }),
+      this.teamRepository.findOne({ where: { supervisor_id: userId, level: 'l1', role }, select: ['id'] }),
+    ]);
+
+    if (hasL2Team) return 'l2';
+    if (hasL1Team) return 'l1';
+    return null;
+  }
+
+  async getMemberIdsForTicketFilter(
+    userId: number,
+    designation?: string,
+    role: string = 'sales',
+  ): Promise<number[]> {
+    const userLevel = await this.resolveHierarchyLevel(userId, designation, role);
 
     if (!userLevel) {
-      // User is L0 (member), they can only see their own tickets
+      // User is L0 (member), they can only see their own records
       return [userId];
     }
 
     const visibleUserIds = new Set<number>();
-    visibleUserIds.add(userId); // They can always see their own tickets
+    visibleUserIds.add(userId); // They can always see their own records
 
     if (userLevel === 'l1') {
       // TLs see their direct members
@@ -149,9 +190,9 @@ export class TeamsService {
     return Array.from(visibleUserIds);
   }
 
-  async getSubordinates(userId: number, designation: string, role: string = 'sales'): Promise<Partial<User>[]> {
+  async getSubordinates(userId: number, designation?: string, role: string = 'sales'): Promise<Partial<User>[]> {
     const memberIds = await this.getMemberIdsForTicketFilter(userId, designation, role);
-    
+
     if (memberIds.length === 0) {
       return [];
     }
@@ -160,6 +201,27 @@ export class TeamsService {
       where: { id: In(memberIds) },
       select: ['id', 'username', 'designation', 'email', 'role'],
     });
+  }
+
+  async getUserNamesByIds(ids: Array<number | string | null | undefined>): Promise<Map<number, string>> {
+    const uniqueIds = Array.from(
+      new Set(
+        ids
+          .map((id) => Number(id))
+          .filter((id) => Number.isFinite(id) && id > 0),
+      ),
+    );
+    const map = new Map<number, string>();
+    if (uniqueIds.length === 0) return map;
+
+    const users = await this.userRepository.find({
+      where: { id: In(uniqueIds) },
+      select: ['id', 'username'],
+    });
+    for (const user of users) {
+      map.set(user.id, user.username);
+    }
+    return map;
   }
 
   async getApplicantAndManagerName(appliedBy: number): Promise<{ applicantName: string; managerName: string }> {

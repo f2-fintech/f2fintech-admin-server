@@ -1,3 +1,5 @@
+import { Req } from '@nestjs/common';
+import { MobileSessions } from './mobile-sessions';
 import {
   Controller,
   Get,
@@ -24,7 +26,7 @@ import { Status } from './entities/user.entity';
 @Controller( 'api/v1' )
 @UseGuards( RolesGuard )
 export class UsersController {
-  constructor ( private readonly usersService: UsersService ) { }
+  constructor ( private readonly usersService: UsersService, private readonly sessions: MobileSessions ) { }
 
   @Post( 'create-user' )
   async create ( @Body() createUserDto: CreateUserDto ) {
@@ -33,17 +35,19 @@ export class UsersController {
   }
 
   @Post( 'login' )
-  async login ( @Body() loginUserDto: LoginUserDto ) {
+  async login ( @Req() req: any, @Body() loginUserDto: LoginUserDto ) {
     const token = await this.usersService.login( loginUserDto );
+    await this.sessions.attach(token, req);
     return ResponseFormatter.success( 200, 'Login Successful', token );
   }
 
   @Get( 'get-users' )
   async findAll (
-    @Query( 'page' ) page: number,
-    @Query( 'limit' ) limit: number,
+    @Query( 'page' ) page: number = 1,
+    @Query( 'limit' ) limit: number = 100,
     @Query( 'status' ) status: Status = Status.ACTIVE,
     @Query( 'search' ) search?: string,
+    @Query( 'role' ) role?: string,
     @Headers( 'userrole' ) userRole?: string,
   ): Promise<any> {
     const users = await this.usersService.findAll(
@@ -52,6 +56,7 @@ export class UsersController {
       status,
       userRole,
       search,
+      role,
     );
 
     return ResponseFormatter.success(

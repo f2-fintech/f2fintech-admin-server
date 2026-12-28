@@ -310,7 +310,7 @@ export class TicketsService {
       .leftJoinAndSelect(
         'customer.customerDocuments',
         'documents',
-        'documents.customer_id = customer.id'                     // explicit condition
+        '(documents.customer_application_id = application.id OR (COALESCE(application.scoped_docs, 0) = 0 AND documents.customer_application_id IS NULL))'
       )
       .leftJoinAndSelect(
         'application.loanTracking',
@@ -338,7 +338,9 @@ export class TicketsService {
     if (userId) {
       if (appliedBy === 'sales') {
         // Special case: check application.applied_by instead of ticket.user_id
-        if (String(userId).includes(',')) {
+        if (teamUserIds && teamUserIds.length > 0) {
+          query.andWhere('application.applied_by IN (:...teamUserIds)', { teamUserIds });
+        } else if (String(userId).includes(',')) {
           const userIdsArray = String(userId).split(',').map(id => Number(id));
           query.andWhere('application.applied_by IN (:...userIdsArray)', { userIdsArray });
         } else {
@@ -533,6 +535,10 @@ export class TicketsService {
       });
     }
 
+    const userNameMap = await this.teamsService.getUserNamesByIds(
+      tickets.map((t) => t.application?.applied_by),
+    );
+
     const results = tickets.map((ticket) => {
       const application = ticket.application;
       const { customer, loanTracking } = application || {};
@@ -563,6 +569,7 @@ export class TicketsService {
         applicationId: application?.id ?? '',
         applicationSource: application?.source ?? 'No Source',
         appliedBy: application?.applied_by ?? null,
+        appliedByName: application?.applied_by ? (userNameMap.get(Number(application.applied_by)) ?? null) : null,
         customerId: customer?.id ?? 'No ID',
         customerName: customer?.name ?? 'No Name',
         customerEmail: customer?.email ?? 'No Email',
@@ -612,7 +619,7 @@ export class TicketsService {
       .leftJoinAndSelect(
         'customer.customerDocuments',
         'documents',
-        'documents.customer_id = customer.id'                     // explicit condition
+        '(documents.customer_application_id = application.id OR (COALESCE(application.scoped_docs, 0) = 0 AND documents.customer_application_id IS NULL))'
       )
       .leftJoinAndSelect(
         'application.loanTracking',
@@ -632,6 +639,7 @@ export class TicketsService {
       (doc) => ({
         id: doc.id,
         type: doc.type,
+        document_name: doc.document_name ?? null,
         document_url: doc.document_url,
       })
     ) ?? [];
@@ -1239,6 +1247,7 @@ export class TicketsService {
       (doc) => ({
         id: doc.id,
         type: doc.type,
+        document_name: doc.document_name ?? null,
         document_url: doc.document_url,
       })
     ) ?? [];
