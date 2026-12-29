@@ -5,6 +5,7 @@ import {
   NotFoundException,
   ConflictException,
   UnauthorizedException,
+  ForbiddenException,
   BadRequestException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -81,6 +82,15 @@ export class UsersService {
     const isPasswordValid = await bcrypt.compare(password, user.password);
     if (!isPasswordValid) {
       throw new UnauthorizedException('Invalid Password');
+    }
+
+    // Block Sourcer designation employees only on LendGrid portals, keeping OMS Admin accessible
+    const portal = String(loginUserDto.portal || '').trim().toLowerCase();
+    const designation = String(user.designation || '').trim().toLowerCase();
+    if (portal === 'lendgrid' && designation === 'sourcer') {
+      throw new ForbiddenException(
+        'Employees with Sourcer designation are not allowed to log in to LendGrid',
+      );
     }
 
     return this.issueLogin(user);

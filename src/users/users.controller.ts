@@ -36,7 +36,8 @@ export class UsersController {
 
   @Post( 'login' )
   async login ( @Req() req: any, @Body() loginUserDto: LoginUserDto ) {
-    const token = await this.usersService.login( loginUserDto );
+    const portal = loginUserDto.portal || (req?.headers?.['x-lendgrid-mobile'] === '1' ? 'lendgrid' : undefined);
+    const token = await this.usersService.login( { ...loginUserDto, portal } );
     await this.sessions.attach(token, req);
     return ResponseFormatter.success( 200, 'Login Successful', token );
   }
