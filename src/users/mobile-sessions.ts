@@ -1,4 +1,4 @@
-import { Body, Controller, Header, HttpCode, Injectable, Post, UnauthorizedException } from '@nestjs/common';
+import { Body, Controller, ForbiddenException, Header, HttpCode, Injectable, Post, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { createHash, randomBytes } from 'crypto';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -19,7 +19,7 @@ export class MobileSessions {
     @InjectRepository(User) private readonly users: Repository<User>,
     private readonly service: UsersService,
     private readonly jwt: JwtService,
-  ) {}
+  ) { }
 
   private async active(id: number) {
     const user = await this.users.findOne({ where: { id, status: Status.ACTIVE } });
@@ -49,6 +49,12 @@ export class MobileSessions {
     if (!record) throw new UnauthorizedException();
     const { user, binding } = await this.active(record.userId);
     if (binding !== record.binding) throw new UnauthorizedException();
+    if (String(user.designation || '').trim().toLowerCase() === 'sourcer') {
+      await this.users.query('DELETE FROM mobile_sessions WHERE digest = ?', [key]);
+      throw new ForbiddenException(
+        'You are a sourcer, try login with partner login.',
+      );
+    }
     const result = await this.service.issueLogin(user);
     const next = issue();
     const updated = await this.users.query('UPDATE mobile_sessions SET digest = ?, expires_at = DATE_ADD(UTC_TIMESTAMP(), INTERVAL 30 DAY) WHERE digest = ? AND expires_at > UTC_TIMESTAMP()', [digest(next), key]);
@@ -64,7 +70,7 @@ export class MobileSessions {
 
 @Controller('api/v1/mobile-session')
 export class MobileSessionController {
-  constructor(private readonly sessions: MobileSessions) {}
+  constructor(private readonly sessions: MobileSessions) { }
 
   @Post('refresh')
   @HttpCode(200)
