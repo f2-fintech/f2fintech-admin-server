@@ -611,8 +611,9 @@ export class TicketsService {
   }
 
   async findTicketWithDetail(ticketId: number): Promise<TicketResponse> {
-    const ticket = await this.ticketRepository
+    const { entities, raw } = await this.ticketRepository
       .createQueryBuilder('ticket')
+      .addSelect("DATE_FORMAT(ticket.due_date, '%Y-%m-%d')", 'due_date_str')
       .leftJoinAndSelect('ticket.application', 'application')
       .leftJoinAndSelect('application.customer', 'customer')
       .leftJoinAndSelect('customer.info', 'info')
@@ -629,11 +630,13 @@ export class TicketsService {
       .leftJoinAndSelect('ticket.company', 'company')
       .leftJoinAndSelect('application.company', 'appCompany')
       .where('ticket.id = :ticketId', { ticketId })
-      .getOne();
+      .getRawAndEntities();
 
+    const ticket = entities[0];
     if (!ticket) {
       throw new NotFoundException(`Ticket with ID ${ticketId} not found`);
     }
+    const rawDueDateStr: string | null = raw[0]?.due_date_str ?? null;
 
     const customerDocuments = ticket.application?.customer?.customerDocuments?.map(
       (doc) => ({
@@ -690,7 +693,7 @@ export class TicketsService {
       fixed_commission_percentage: ticket.fixed_commission_percentage ?? null,
       companyId: ticket.companyId ?? ticket.application?.company_id ?? null,
       companyName: ticket.company?.name ?? ticket.application?.company?.name ?? 'Financial Freedom',
-      due_date: ticket.due_date ?? null,
+      due_date: rawDueDateStr ?? ticket.due_date ?? null,
       co_applicant_name: ticket.application?.customer?.info?.co_applicant_name ?? '',
       co_applicant_contact: ticket.application?.customer?.info?.co_applicant_contact ?? '',
       co_applicant_email: ticket.application?.customer?.info?.co_applicant_email ?? '',
