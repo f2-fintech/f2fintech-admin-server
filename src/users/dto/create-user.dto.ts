@@ -28,6 +28,11 @@ export class CreateUserDto {
   @Length(2, 100)
   designation: string;
 
+  @IsString()
+  @IsOptional()
+  @Length(1, 100)
+  location?: string;
+
   @IsEnum(Gender)
   @IsOptional()
   gender?: Gender;
