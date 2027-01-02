@@ -104,6 +104,7 @@ export class UsersService {
       role: user.role,
       email: user.email,
       designation: user.designation,
+      location: user.location ?? null,
       source: 'oms',
       // companyId: user.company?.companyId, // Add company ID to payload
       // companyName: user.company?.name // Add company name to payload
@@ -140,6 +141,7 @@ export class UsersService {
         'user.email',
         'user.number',
         'user.designation',
+        'user.location',
         'user.gender',
         'user.status',
         'user.role',

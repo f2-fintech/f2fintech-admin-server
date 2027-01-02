@@ -42,6 +42,9 @@ export class User {
   @Column()
   designation: string;
 
+  @Column({ type: 'varchar', length: 100, nullable: true, default: null })
+  location?: string | null;
+
   @Column({
     type: 'enum',
     enum: Gender,
